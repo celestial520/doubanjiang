@@ -188,9 +188,10 @@ class _ParallaxTransition extends SingleChildRenderObjectWidget {
 
 class _RenderParallaxTransition extends RenderProxyBox {
   _RenderParallaxTransition({
-    required this._primaryAnimation,
-    required this._secondaryAnimation,
-  });
+    required Animation<double> primaryAnimation,
+    required Animation<double> secondaryAnimation,
+  })  : _primaryAnimation = primaryAnimation,
+        _secondaryAnimation = secondaryAnimation;
 
   static const Curve _iosCurve = Cubic(0.28, 0.90, 0.28, 1.0);
 
@@ -429,15 +430,6 @@ class ParallaxPageRoute<T> extends PageRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    if (Theme.of(context).platform == TargetPlatform.iOS) {
-      return const CupertinoPageTransitionsBuilder().buildTransitions<T>(
-        this,
-        context,
-        animation,
-        secondaryAnimation,
-        child,
-      );
-    }
     return const ParallaxDepthPageTransitionsBuilder().buildTransitions<T>(
       this,
       context,

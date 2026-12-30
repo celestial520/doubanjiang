@@ -7,6 +7,7 @@ import '../../core/theme.dart';
 import '../../core/ui_motion.dart';
 import '../../models/douban_models.dart';
 import '../../providers/app_providers.dart';
+import '../../services/douban_api.dart';
 import '../../widgets/douban_widgets.dart';
 import 'login_webview_page.dart';
 import 'review_detail_page.dart';
