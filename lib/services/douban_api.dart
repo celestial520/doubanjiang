@@ -1,6 +1,8 @@
 import 'package:dio/dio.dart';
 
+import '../core/app_logger.dart';
 import '../models/douban_models.dart';
+import 'app_settings.dart';
 import 'auth_storage.dart';
 
 class DoubanApi {
@@ -8,7 +10,7 @@ class DoubanApi {
       : _dio = dio ??
             Dio(
               BaseOptions(
-                baseUrl: 'https://m.douban.com/rexxar/api/v2',
+                baseUrl: kOfficialDoubanApiBase,
                 connectTimeout: const Duration(seconds: 12),
                 receiveTimeout: const Duration(seconds: 15),
                 headers: const {
@@ -31,6 +33,41 @@ class DoubanApi {
   final Dio _dio;
   String _cookies = '';
   String _ck = '';
+
+  String get currentBaseUrl => _dio.options.baseUrl;
+
+  void setBaseUrl(String rawBaseUrl) {
+    final normalized = AppSettings.normalizeBaseUrl(rawBaseUrl);
+    final target = normalized.isNotEmpty ? normalized : kOfficialDoubanApiBase;
+    if (_dio.options.baseUrl != target) {
+      _dio.options.baseUrl = target;
+      AppLogger.instance.info('Route', '切换豆瓣接口线路: $target');
+    }
+  }
+
+  /// Probe connectivity & latency for a Douban API route (returns ms or throws).
+  Future<int> probeApiRoute(String rawBaseUrl) async {
+    final normalized = AppSettings.normalizeBaseUrl(rawBaseUrl);
+    final base = normalized.isNotEmpty ? normalized : kOfficialDoubanApiBase;
+    final sw = Stopwatch()..start();
+    final res = await _dio.get<Map<String, dynamic>>(
+      '$base/subject_collection/movie_showing/items',
+      queryParameters: const {'start': 0, 'count': 1},
+      options: Options(
+        sendTimeout: const Duration(seconds: 6),
+        receiveTimeout: const Duration(seconds: 6),
+        headers: const {
+          'User-Agent': mobileUserAgent,
+          'Referer': 'https://m.douban.com/movie/',
+        },
+      ),
+    );
+    sw.stop();
+    if (res.statusCode != 200 || res.data == null) {
+      throw StateError('HTTP ${res.statusCode ?? 0}');
+    }
+    return sw.elapsedMilliseconds <= 0 ? 1 : sw.elapsedMilliseconds;
+  }
 
   void setAuth({required String cookies, String ck = ''}) {
     _cookies = cookies.trim();

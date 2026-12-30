@@ -1,11 +1,72 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/app_logger.dart';
 import '../models/douban_models.dart';
+import '../services/app_settings.dart';
 import '../services/auth_storage.dart';
 import '../services/douban_api.dart';
+import '../services/update_repository.dart';
+import '../services/webdav_service.dart';
 
 final doubanApiProvider = Provider<DoubanApi>((ref) => DoubanApi());
+
+final updateRepositoryProvider =
+    Provider<UpdateRepository>((ref) => UpdateRepository());
+
+final webDavServiceProvider = Provider<WebDavService>((ref) => WebDavService());
+
+class SettingsNotifier extends StateNotifier<AppSettings> {
+  SettingsNotifier(this._api) : super(const AppSettings()) {
+    _load();
+  }
+
+  final DoubanApi _api;
+
+  Future<void> _load() async {
+    final loaded = await AppSettings.load();
+    _api.setBaseUrl(loaded.effectiveDoubanBaseUrl);
+    state = loaded;
+  }
+
+  Future<void> _persist(AppSettings next) async {
+    state = next;
+    _api.setBaseUrl(next.effectiveDoubanBaseUrl);
+    await next.save();
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) =>
+      _persist(state.copyWith(themeMode: mode));
+
+  Future<void> setAutoCheckUpdate(bool enabled) =>
+      _persist(state.copyWith(autoCheckUpdate: enabled));
+
+  Future<void> setDownloadMirror(DownloadMirror mirror) =>
+      _persist(state.copyWith(downloadMirror: mirror));
+
+  Future<void> setDoubanApiRoute(
+    DoubanApiRoute route, {
+    String? customBaseUrl,
+  }) =>
+      _persist(
+        state.copyWith(
+          doubanApiRoute: route,
+          customApiBaseUrl: customBaseUrl ?? state.customApiBaseUrl,
+        ),
+      );
+
+  Future<void> applyRestoredSettings(AppSettings restored) =>
+      _persist(restored);
+}
+
+final settingsProvider =
+    StateNotifierProvider<SettingsNotifier, AppSettings>((ref) {
+  return SettingsNotifier(ref.watch(doubanApiProvider));
+});
+
+final themeModeProvider = Provider<ThemeMode>((ref) {
+  return ref.watch(settingsProvider.select((s) => s.themeMode));
+});
 
 class AuthNotifier extends StateNotifier<DoubanUser?> {
   AuthNotifier(this._api) : super(null) {
@@ -19,6 +80,7 @@ class AuthNotifier extends StateNotifier<DoubanUser?> {
     if (user != null) {
       _api.setAuth(cookies: user.cookies, ck: user.ck);
       state = user;
+      AppLogger.instance.info('Auth', '已恢复本地登录账号: uid=${user.uid}');
     }
   }
 
@@ -43,37 +105,27 @@ class AuthNotifier extends StateNotifier<DoubanUser?> {
     _api.setAuth(cookies: profile.cookies, ck: profile.ck);
     await AuthStorage.saveUser(profile);
     state = profile;
+    AppLogger.instance.info('Auth', '登录成功: uid=${profile.uid}');
     return profile;
+  }
+
+  Future<void> restoreUser(DoubanUser user) async {
+    _api.setAuth(cookies: user.cookies, ck: user.ck);
+    await AuthStorage.saveUser(user);
+    state = user;
+    AppLogger.instance.info('Auth', '已从备份恢复账号: uid=${user.uid}');
   }
 
   Future<void> signOut() async {
     _api.clearAuth();
     await AuthStorage.clearUser();
     state = null;
+    AppLogger.instance.info('Auth', '已退出豆瓣账号');
   }
 }
 
 final authProvider = StateNotifierProvider<AuthNotifier, DoubanUser?>((ref) {
   return AuthNotifier(ref.watch(doubanApiProvider));
-});
-
-class ThemeModeNotifier extends StateNotifier<ThemeMode> {
-  ThemeModeNotifier() : super(ThemeMode.system) {
-    _load();
-  }
-
-  Future<void> _load() async {
-    state = await AuthStorage.loadThemeMode();
-  }
-
-  Future<void> setMode(ThemeMode mode) async {
-    state = mode;
-    await AuthStorage.saveThemeMode(mode);
-  }
-}
-
-final themeModeProvider = StateNotifierProvider<ThemeModeNotifier, ThemeMode>((ref) {
-  return ThemeModeNotifier();
 });
 
 class SearchHistoryNotifier extends StateNotifier<List<String>> {
@@ -87,6 +139,10 @@ class SearchHistoryNotifier extends StateNotifier<List<String>> {
 
   Future<void> add(String query) async {
     state = await AuthStorage.addSearchHistory(query);
+  }
+
+  Future<void> replaceAll(List<String> items) async {
+    state = await AuthStorage.replaceSearchHistory(items);
   }
 
   Future<void> clear() async {

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/page_transitions.dart';
 import '../../core/theme.dart';
@@ -10,7 +9,11 @@ import '../../models/douban_models.dart';
 import '../../providers/app_providers.dart';
 import '../../services/douban_api.dart';
 import '../../widgets/douban_widgets.dart';
+import '../../widgets/in_app_update_dialog.dart';
+import 'backup_restore_page.dart';
 import 'login_webview_page.dart';
+import 'logs_page.dart';
+import 'settings_page.dart';
 import 'subject_detail_page.dart';
 
 class ProfileTabPage extends ConsumerStatefulWidget {
@@ -21,13 +24,13 @@ class ProfileTabPage extends ConsumerStatefulWidget {
 }
 
 class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
-  String _type = 'movie'; // 'movie' | 'tv'
-  String _status = 'done'; // 'wish' | 'doing' | 'done'
+  String _type = 'movie';
+  String _status = 'done';
   bool _loadingInterests = false;
   List<UserInterest> _interests = const [];
   int _total = 0;
   String? _loadedKey;
-  String _version = '0.1.0';
+  String _version = '0.2.0';
   bool _checkingUpdate = false;
 
   @override
@@ -66,49 +69,23 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
     if (_checkingUpdate) return;
     setState(() => _checkingUpdate = true);
     try {
-      final rel = await ref.read(doubanApiProvider).checkLatestGithubRelease();
+      final result =
+          await ref.read(updateRepositoryProvider).checkForUpdate(_version);
       if (!mounted) return;
-      if (rel == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('暂未获取到版本信息')),
-        );
-        return;
-      }
-      final remote = rel.tagName.replaceFirst(RegExp(r'^v'), '');
-      if (remote == _version) {
+      if (!result.hasUpdate) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('当前已是最新版本 v$_version')),
         );
-      } else {
-        showDialog<void>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: Text('发现新版本 ${rel.tagName}'),
-            content: Text(
-              rel.body.isNotEmpty ? rel.body : '点击前往 GitHub 下载最新安装包。',
-              maxLines: 10,
-              overflow: TextOverflow.ellipsis,
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('稍后'),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: DoubanColors.green),
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  launchUrl(
-                    Uri.parse(rel.htmlUrl),
-                    mode: LaunchMode.externalApplication,
-                  );
-                },
-                child: const Text('前往下载'),
-              ),
-            ],
-          ),
-        );
+        return;
       }
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => InAppUpdateDialog(
+          currentVersion: result.currentVersion,
+          release: result.latestRelease,
+        ),
+      );
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -123,7 +100,6 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(authProvider);
-    final themeMode = ref.watch(themeModeProvider);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     if (user != null) {
@@ -136,6 +112,18 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
           '我的',
           style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
         ),
+        actions: [
+          PressScale(
+            style: AppPress.icon,
+            child: IconButton(
+              tooltip: '设置与线路',
+              icon: const Icon(Icons.settings_outlined),
+              onPressed: () => Navigator.of(context).push(
+                ParallaxPageRoute(builder: (_) => const SettingsPage()),
+              ),
+            ),
+          ),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.only(bottom: 28),
@@ -370,7 +358,7 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 20, 16, 8),
             child: Text(
-              '外观与关于',
+              '功能与设置',
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
             ),
           ),
@@ -384,50 +372,31 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
               child: Column(
                 children: [
                   ListTile(
-                    leading: const Icon(Icons.brightness_6_outlined),
-                    title: const Text('深色模式'),
-                    trailing: DropdownButtonHideUnderline(
-                      child: DropdownButton<ThemeMode>(
-                        value: themeMode,
-                        onChanged: (m) {
-                          if (m != null) {
-                            ref.read(themeModeProvider.notifier).setMode(m);
-                          }
-                        },
-                        items: const [
-                          DropdownMenuItem(
-                            value: ThemeMode.system,
-                            child: Text('跟随系统'),
-                          ),
-                          DropdownMenuItem(
-                            value: ThemeMode.light,
-                            child: Text('浅色'),
-                          ),
-                          DropdownMenuItem(
-                            value: ThemeMode.dark,
-                            child: Text('深色'),
-                          ),
-                        ],
+                    leading: const Icon(Icons.settings_outlined),
+                    title: const Text('设置与线路'),
+                    subtitle: const Text('主题、启动更新、11 条镜像线路与豆瓣反代'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push(
+                      ParallaxPageRoute(builder: (_) => const SettingsPage()),
+                    ),
+                  ),
+                  const Divider(height: 1, indent: 52),
+                  ListTile(
+                    leading: const Icon(Icons.cloud_sync_outlined),
+                    title: const Text('账号与设置备份 / WebDAV'),
+                    subtitle: const Text('本地 JSON 导入导出、坚果云 / Alist / NAS'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push(
+                      ParallaxPageRoute(
+                        builder: (_) => const BackupRestorePage(),
                       ),
                     ),
                   ),
                   const Divider(height: 1, indent: 52),
                   ListTile(
-                    leading: const Icon(Icons.cleaning_services_outlined),
-                    title: const Text('清理图片缓存'),
-                    onTap: () {
-                      PaintingBinding.instance.imageCache.clear();
-                      PaintingBinding.instance.imageCache.clearLiveImages();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('已清理内存图片缓存')),
-                      );
-                    },
-                  ),
-                  const Divider(height: 1, indent: 52),
-                  ListTile(
                     leading: const Icon(Icons.system_update_rounded),
                     title: const Text('检查更新'),
-                    subtitle: Text('当前版本 v$_version'),
+                    subtitle: Text('当前版本 v$_version（支持应用内下载安装）'),
                     trailing: _checkingUpdate
                         ? const SizedBox(
                             width: 18,
@@ -439,12 +408,12 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
                   ),
                   const Divider(height: 1, indent: 52),
                   ListTile(
-                    leading: const Icon(Icons.info_outline_rounded),
-                    title: const Text('关于豆瓣酱'),
-                    subtitle: const Text('Flutter + Material 3 · 复用 NGA 动效'),
-                    onTap: () => launchUrl(
-                      Uri.parse('https://github.com/celestial520/doubanjiang'),
-                      mode: LaunchMode.externalApplication,
+                    leading: const Icon(Icons.article_outlined),
+                    title: const Text('运行日志'),
+                    subtitle: const Text('自动脱敏 Cookie 与凭证'),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push(
+                      ParallaxPageRoute(builder: (_) => const LogsPage()),
                     ),
                   ),
                 ],

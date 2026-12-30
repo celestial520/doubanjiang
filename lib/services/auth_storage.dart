@@ -91,6 +91,20 @@ class AuthStorage {
     await prefs.remove(_kSearchHistory);
   }
 
+  static Future<List<String>> replaceSearchHistory(List<String> items) async {
+    final prefs = await SharedPreferences.getInstance();
+    final cleaned = <String>[];
+    for (final raw in items) {
+      final s = raw.trim();
+      if (s.isNotEmpty && !cleaned.contains(s)) {
+        cleaned.add(s);
+        if (cleaned.length >= maxHistory) break;
+      }
+    }
+    await prefs.setStringList(_kSearchHistory, cleaned);
+    return cleaned;
+  }
+
   static Future<ThemeMode> loadThemeMode() async {
     final prefs = await SharedPreferences.getInstance();
     switch (prefs.getString(_kThemeMode)) {

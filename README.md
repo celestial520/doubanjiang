@@ -13,6 +13,13 @@
 
 ## 版本记录
 
+### v0.2.0
+- 桌面图标焕新为豆瓣同款鲜绿底色（`#45C534`）+ 圆润几何白色「豆」字矢量自适应图标。
+- 完整移植 `nga-material` 启动自动检查更新、11 条 GitHub 加速线路并行测速与一键选优、应用内进度条下载校验与原生 `FileProvider` 调起安装。
+- 新增豆瓣接口线路设置（官方直连 / 自定义反代线路与连通性延迟测速）。
+- 新增本地 JSON 备份恢复（Android SAF 导入导出 / 系统分享）与 WebDAV 云端备份恢复（兼容坚果云 / Alist / OpenList / 绿联 NAS，支持自由勾选是否包含账号 Cookie；WebDAV 密码仅存本机不写入备份文件）。
+- 移植 `nga-material` 全局弹簧回弹滚动（`AppBouncingScrollBehavior`）、平板宽屏 `NavigationRail` 自适应、Tab 切换微缩放与脱敏运行日志页（`AppLogger` / `LogsPage`）。
+
 ### v0.1.0
 - 首个可用版本：完成电影、电视、榜单、搜索、影片详情、官方网页登录与账号评分/标记完整闭环。
 - 复用 `nga-material` 视差景深转场（`ParallaxDepthPageTransitionsBuilder`）与 `PressScale` 按压缩放动效，支持高刷屏自适应刷新率。

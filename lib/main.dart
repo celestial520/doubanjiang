@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/scroll_behavior.dart';
 import 'core/theme.dart';
 import 'providers/app_providers.dart';
 import 'ui/pages/home_shell.dart';
@@ -23,6 +24,7 @@ class DoubanJiangApp extends ConsumerWidget {
       themeMode: themeMode,
       theme: DoubanTheme.light(),
       darkTheme: DoubanTheme.dark(),
+      scrollBehavior: const AppBouncingScrollBehavior(),
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
