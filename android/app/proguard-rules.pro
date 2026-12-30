@@ -1,0 +1,9 @@
+-keep class com.celestial520.doubanjiang.** { *; }
+-keep class androidx.core.content.FileProvider { *; }
+-dontwarn com.google.android.play.core.**
+-dontwarn android.window.BackEvent
+-dontwarn com.pichillilorenzo.**
+-dontwarn javax.**
+-dontwarn org.slf4j.**
+-dontwarn com.google.errorprone.**
+-dontwarn com.google.j2objc.**

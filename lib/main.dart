@@ -1,0 +1,38 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'core/theme.dart';
+import 'providers/app_providers.dart';
+import 'ui/pages/home_shell.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const ProviderScope(child: DoubanJiangApp()));
+}
+
+class DoubanJiangApp extends ConsumerWidget {
+  const DoubanJiangApp({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final themeMode = ref.watch(themeModeProvider);
+    return MaterialApp(
+      title: '豆瓣酱',
+      debugShowCheckedModeBanner: false,
+      themeMode: themeMode,
+      theme: DoubanTheme.light(),
+      darkTheme: DoubanTheme.dark(),
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [
+        Locale('zh', 'CN'),
+        Locale('en', 'US'),
+      ],
+      home: const HomeShell(),
+    );
+  }
+}

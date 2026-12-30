@@ -1,0 +1,455 @@
+import 'package:dio/dio.dart';
+
+import '../models/douban_models.dart';
+import 'auth_storage.dart';
+
+class DoubanApi {
+  DoubanApi({Dio? dio})
+      : _dio = dio ??
+            Dio(
+              BaseOptions(
+                baseUrl: 'https://m.douban.com/rexxar/api/v2',
+                connectTimeout: const Duration(seconds: 12),
+                receiveTimeout: const Duration(seconds: 15),
+                headers: const {
+                  'User-Agent': mobileUserAgent,
+                  'Referer': 'https://m.douban.com/movie/',
+                  'Accept': 'application/json, text/plain, */*',
+                },
+              ),
+            );
+
+  static const String mobileUserAgent =
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
+
+  static const Map<String, String> imageHeaders = {
+    'User-Agent': mobileUserAgent,
+    'Referer': 'https://movie.douban.com/',
+  };
+
+  final Dio _dio;
+  String _cookies = '';
+  String _ck = '';
+
+  void setAuth({required String cookies, String ck = ''}) {
+    _cookies = cookies.trim();
+    _ck = ck.trim().isNotEmpty ? ck.trim() : AuthStorage.extractCkFromCookies(_cookies);
+  }
+
+  void clearAuth() {
+    _cookies = '';
+    _ck = '';
+  }
+
+  Options _options({String? referer, bool withCookies = true}) {
+    final headers = <String, dynamic>{
+      'User-Agent': mobileUserAgent,
+      'Referer': referer ?? 'https://m.douban.com/movie/',
+    };
+    if (withCookies && _cookies.isNotEmpty) {
+      headers['Cookie'] = _cookies;
+    }
+    return Options(headers: headers);
+  }
+
+  Future<ModulesBundle> fetchMovieModules() => _fetchModules('movie');
+  Future<ModulesBundle> fetchTvModules() => _fetchModules('tv');
+
+  Future<ModulesBundle> _fetchModules(String category) async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/$category/modules',
+      options: _options(),
+    );
+    final modules = (res.data?['modules'] as List?) ?? const [];
+    final ranks = <RankBoard>[];
+    final charts = <RankBoard>[];
+
+    for (final m in modules.whereType<Map<String, dynamic>>()) {
+      final key = m['key']?.toString() ?? '';
+      final data = m['data'];
+      if (data is! Map<String, dynamic>) continue;
+      if (key == 'selected_collections') {
+        final cols = (data['selected_collections'] as List?) ?? const [];
+        for (final c in cols.whereType<Map<String, dynamic>>()) {
+          final board = RankBoard.fromSelectedCollection(c);
+          if (board.id.isNotEmpty && board.title.isNotEmpty) {
+            ranks.add(board);
+          }
+        }
+      } else if (key == 'selected_chart_collections') {
+        final cols = (data['selected_collections'] as List?) ?? const [];
+        for (final c in cols.whereType<Map<String, dynamic>>()) {
+          final board = RankBoard.fromChartCollection(c);
+          if (board.id.isNotEmpty && board.title.isNotEmpty) {
+            charts.add(board);
+          }
+        }
+      }
+    }
+    return ModulesBundle(rankBoards: ranks, chartBoards: charts);
+  }
+
+  Future<CollectionPageResult> fetchCollection(
+    String collectionId, {
+    int start = 0,
+    int count = 18,
+  }) async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/subject_collection/$collectionId/items',
+      queryParameters: {'start': start, 'count': count},
+      options: _options(referer: 'https://m.douban.com/subject_collection/$collectionId/'),
+    );
+    final data = res.data ?? const <String, dynamic>{};
+    final rawItems = (data['subject_collection_items'] as List?) ?? const [];
+    final items = rawItems
+        .whereType<Map<String, dynamic>>()
+        .map(SubjectItem.fromJson)
+        .where((s) => s.id.isNotEmpty)
+        .toList();
+    return CollectionPageResult(
+      items: items,
+      total: (data['total'] as num?)?.toInt() ?? items.length,
+    );
+  }
+
+  Future<RankBoard?> fetchCollectionMeta(String collectionId) async {
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/subject_collection/$collectionId',
+        options: _options(),
+      );
+      if (res.data == null) return null;
+      return RankBoard.fromSelectedCollection(res.data!);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<SubjectItem> fetchSubjectDetail(String type, String id) async {
+    final primary = (type == 'tv') ? 'tv' : 'movie';
+    final fallback = (primary == 'tv') ? 'movie' : 'tv';
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/$primary/$id',
+        options: _options(),
+      );
+      if (res.data != null) return SubjectItem.fromJson(res.data!);
+    } on DioException catch (e) {
+      final code = e.response?.statusCode ?? 0;
+      if (code != 301 && code != 302 && code != 404) rethrow;
+    }
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/$fallback/$id',
+      options: _options(),
+    );
+    return SubjectItem.fromJson(res.data ?? const <String, dynamic>{});
+  }
+
+  Future<RatingDetail> fetchSubjectRating(String type, String id) async {
+    final t = (type == 'tv') ? 'tv' : 'movie';
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/$t/$id/rating',
+      options: _options(),
+    );
+    return RatingDetail.fromJson(res.data ?? const <String, dynamic>{});
+  }
+
+  Future<List<CreditItem>> fetchSubjectCredits(String type, String id) async {
+    final t = (type == 'tv') ? 'tv' : 'movie';
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/$t/$id/credits',
+      options: _options(),
+    );
+    final raw = (res.data?['items'] as List?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(CreditItem.fromJson)
+        .where((c) => c.name.isNotEmpty)
+        .toList();
+  }
+
+  Future<List<PhotoItem>> fetchSubjectPhotos(
+    String type,
+    String id, {
+    int start = 0,
+    int count = 12,
+  }) async {
+    final t = (type == 'tv') ? 'tv' : 'movie';
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/$t/$id/photos',
+      queryParameters: {'start': start, 'count': count},
+      options: _options(),
+    );
+    final raw = (res.data?['photos'] as List?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(PhotoItem.fromJson)
+        .where((p) => p.normalUrl.isNotEmpty)
+        .toList();
+  }
+
+  Future<List<TrailerItem>> fetchSubjectTrailers(String type, String id) async {
+    final t = (type == 'tv') ? 'tv' : 'movie';
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/$t/$id/trailers',
+      options: _options(),
+    );
+    final raw = (res.data?['trailers'] as List?) ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(TrailerItem.fromJson)
+        .where((tr) => tr.videoUrl.isNotEmpty || tr.coverUrl.isNotEmpty)
+        .toList();
+  }
+
+  Future<(List<ShortComment>, int)> fetchSubjectInterests(
+    String type,
+    String id, {
+    int start = 0,
+    int count = 20,
+    String orderBy = 'hot',
+  }) async {
+    final t = (type == 'tv') ? 'tv' : 'movie';
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/$t/$id/interests',
+      queryParameters: {'start': start, 'count': count, 'order_by': orderBy},
+      options: _options(),
+    );
+    final raw = (res.data?['interests'] as List?) ?? const [];
+    final total = (res.data?['total'] as num?)?.toInt() ?? raw.length;
+    final list = raw
+        .whereType<Map<String, dynamic>>()
+        .map(ShortComment.fromJson)
+        .where((c) => c.comment.isNotEmpty)
+        .toList();
+    return (list, total);
+  }
+
+  Future<(List<ReviewItem>, int)> fetchSubjectReviews(
+    String type,
+    String id, {
+    int start = 0,
+    int count = 10,
+  }) async {
+    final t = (type == 'tv') ? 'tv' : 'movie';
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/$t/$id/reviews',
+      queryParameters: {'start': start, 'count': count},
+      options: _options(),
+    );
+    final raw = (res.data?['reviews'] as List?) ?? const [];
+    final total = (res.data?['total'] as num?)?.toInt() ?? raw.length;
+    final list = raw
+        .whereType<Map<String, dynamic>>()
+        .map(ReviewItem.fromJson)
+        .where((r) => r.title.isNotEmpty)
+        .toList();
+    return (list, total);
+  }
+
+  Future<ReviewItem> fetchReviewDetail(String reviewId) async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/review/$reviewId',
+      options: _options(),
+    );
+    return ReviewItem.fromJson(res.data ?? const <String, dynamic>{});
+  }
+
+  Future<List<SubjectItem>> fetchRecommendations(
+    String type,
+    String id, {
+    int count = 12,
+  }) async {
+    final t = (type == 'tv') ? 'tv' : 'movie';
+    final res = await _dio.get<List<dynamic>>(
+      '/$t/$id/recommendations',
+      queryParameters: {'count': count},
+      options: _options(),
+    );
+    final raw = res.data ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(SubjectItem.fromJson)
+        .where((s) => s.id.isNotEmpty)
+        .toList();
+  }
+
+  /// Note: Douban's `/search/subjects?type=movie` returns BOTH movie and tv items
+  /// (`type=tv` returns HTTP 500 on Douban's mobile endpoint).
+  Future<(List<SubjectItem>, int)> searchSubjects(
+    String query, {
+    int start = 0,
+    int count = 20,
+  }) async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/search/subjects',
+      queryParameters: {
+        'type': 'movie',
+        'q': query.trim(),
+        'start': start,
+        'count': count,
+      },
+      options: _options(referer: 'https://m.douban.com/search/'),
+    );
+    final subjectsMap = res.data?['subjects'];
+    if (subjectsMap is! Map<String, dynamic>) return (<SubjectItem>[], 0);
+    final raw = (subjectsMap['items'] as List?) ?? const [];
+    final total = (subjectsMap['total'] as num?)?.toInt() ?? raw.length;
+    final items = raw
+        .whereType<Map<String, dynamic>>()
+        .where((e) => e['layout'] == 'subject')
+        .map(SubjectItem.fromJson)
+        .where((s) => s.id.isNotEmpty && (s.type == 'movie' || s.type == 'tv'))
+        .toList();
+    return (items, total);
+  }
+
+  Future<DoubanUser> fetchUserProfile(String uid, {String? overrideCookies}) async {
+    final opts = overrideCookies != null
+        ? Options(headers: {
+            'User-Agent': mobileUserAgent,
+            'Referer': 'https://m.douban.com/mine/',
+            'Cookie': overrideCookies,
+          })
+        : _options(referer: 'https://m.douban.com/mine/');
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/user/$uid',
+      options: opts,
+    );
+    final d = res.data ?? const <String, dynamic>{};
+    final loc = d['loc'];
+    final locName = loc is Map ? (loc['name']?.toString() ?? '') : '';
+    final cookies = overrideCookies ?? _cookies;
+    return DoubanUser(
+      uid: d['id']?.toString() ?? uid,
+      name: d['name']?.toString() ?? '豆友$uid',
+      avatar: d['avatar']?.toString() ?? '',
+      intro: d['intro']?.toString() ?? '',
+      locName: locName,
+      cookies: cookies,
+      ck: AuthStorage.extractCkFromCookies(cookies),
+    );
+  }
+
+  Future<(List<UserInterest>, int)> fetchUserInterests(
+    String uid, {
+    required String type, // 'movie' | 'tv'
+    required String status, // 'wish' | 'doing' | 'done'
+    int start = 0,
+    int count = 20,
+  }) async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      '/user/$uid/interests',
+      queryParameters: {
+        'type': type,
+        'status': status,
+        'start': start,
+        'count': count,
+      },
+      options: _options(referer: 'https://m.douban.com/mine/'),
+    );
+    final data = res.data ?? const <String, dynamic>{};
+    final raw = (data['interests'] as List?) ?? const [];
+    final total = (data['total'] as num?)?.toInt() ?? raw.length;
+    final list = raw
+        .whereType<Map<String, dynamic>>()
+        .map(UserInterest.fromJson)
+        .toList();
+    return (list, total);
+  }
+
+  Future<bool> submitInterest({
+    required String subjectId,
+    required String status, // 'wish' | 'doing' | 'done'
+    int rating = 0,
+    String comment = '',
+    String tags = '',
+  }) async {
+    if (_cookies.isEmpty) {
+      throw StateError('请先登录豆瓣账号');
+    }
+    final interest = switch (status) {
+      'wish' => 'wish',
+      'doing' => 'do',
+      _ => 'collect',
+    };
+    final ckVal = _ck.isNotEmpty ? _ck : AuthStorage.extractCkFromCookies(_cookies);
+    final form = <String, dynamic>{
+      'ck': ckVal,
+      'interest': interest,
+      'rating': (status != 'wish' && rating >= 1 && rating <= 5) ? '$rating' : '',
+      'foldcollect': 'U',
+      'tags': tags.trim(),
+      'comment': comment.trim(),
+    };
+    final res = await _dio.post<dynamic>(
+      'https://movie.douban.com/j/subject/$subjectId/interest',
+      data: form,
+      options: Options(
+        contentType: Headers.formUrlEncodedContentType,
+        headers: {
+          'User-Agent': mobileUserAgent,
+          'Cookie': _cookies,
+          'Origin': 'https://movie.douban.com',
+          'Referer': 'https://movie.douban.com/subject/$subjectId/',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        validateStatus: (s) => s != null && s < 500,
+      ),
+    );
+    if (res.statusCode == 200) {
+      final data = res.data;
+      if (data is Map && data['r'] == 0) return true;
+      if (data is Map && data['msg'] != null) {
+        throw StateError(data['msg'].toString());
+      }
+      return true;
+    }
+    throw StateError('评分提交失败（HTTP ${res.statusCode}），请重新登录后重试');
+  }
+
+  Future<bool> removeInterest(String subjectId) async {
+    if (_cookies.isEmpty) {
+      throw StateError('请先登录豆瓣账号');
+    }
+    final ckVal = _ck.isNotEmpty ? _ck : AuthStorage.extractCkFromCookies(_cookies);
+    final res = await _dio.post<dynamic>(
+      'https://movie.douban.com/j/subject/$subjectId/remove',
+      data: {'ck': ckVal},
+      options: Options(
+        contentType: Headers.formUrlEncodedContentType,
+        headers: {
+          'User-Agent': mobileUserAgent,
+          'Cookie': _cookies,
+          'Origin': 'https://movie.douban.com',
+          'Referer': 'https://movie.douban.com/subject/$subjectId/',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        validateStatus: (s) => s != null && s < 500,
+      ),
+    );
+    return res.statusCode == 200;
+  }
+
+  Future<GithubReleaseInfo?> checkLatestGithubRelease() async {
+    final res = await _dio.get<Map<String, dynamic>>(
+      'https://api.github.com/repos/celestial520/doubanjiang/releases/latest',
+      options: Options(
+        headers: const {'Accept': 'application/vnd.github+json'},
+        sendTimeout: const Duration(seconds: 10),
+        receiveTimeout: const Duration(seconds: 10),
+      ),
+    );
+    final d = res.data;
+    if (d == null) return null;
+    final tag = d['tag_name']?.toString() ?? '';
+    if (tag.isEmpty) return null;
+    return GithubReleaseInfo(
+      tagName: tag,
+      htmlUrl: d['html_url']?.toString() ??
+          'https://github.com/celestial520/doubanjiang/releases',
+      body: d['body']?.toString() ?? '',
+    );
+  }
+}
