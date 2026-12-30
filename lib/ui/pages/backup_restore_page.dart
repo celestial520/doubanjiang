@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -162,6 +163,101 @@ class _BackupRestorePageState extends ConsumerState<BackupRestorePage> {
     }
   }
 
+  Future<void> _exportClipboard() async {
+    final jsonStr = _buildBackupJson();
+    await Clipboard.setData(ClipboardData(text: jsonStr));
+    AppLogger.instance.info('Backup', '已导出备份至剪贴板');
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已复制备份 JSON 到剪贴板')),
+      );
+    }
+  }
+
+  Future<void> _importClipboard() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final raw = data?.text?.trim() ?? '';
+    if (raw.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('剪贴板为空，请先复制备份内容')),
+        );
+      }
+      return;
+    }
+
+    ParsedBackupPayload parsed;
+    try {
+      parsed = BackupService.parseBackupJson(raw);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('剪贴板内容无效：$e')),
+        );
+      }
+      return;
+    }
+
+    if (!mounted) return;
+    final exportedAtText = parsed.exportedAt.trim();
+    final settingsSummary =
+        parsed.settings != null ? '将恢复主题、更新与线路设置' : '无设置项';
+    final historySummary = '${parsed.searchHistory.length} 条';
+    final accountSummary = (_includeCredentials && parsed.account != null)
+        ? '将恢复账号：${parsed.account!.name} (${parsed.account!.uid})'
+        : '不覆盖当前账号';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('确认从剪贴板恢复'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (exportedAtText.isNotEmpty) ...[
+              Text('导出时间：$exportedAtText', style: const TextStyle(fontSize: 13)),
+              const SizedBox(height: 6),
+            ],
+            Text('设置项：$settingsSummary', style: const TextStyle(fontSize: 13)),
+            const SizedBox(height: 6),
+            Text('搜索历史：$historySummary', style: const TextStyle(fontSize: 13)),
+            const SizedBox(height: 6),
+            Text('账号信息：$accountSummary', style: const TextStyle(fontSize: 13)),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: DoubanColors.green,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('确认恢复'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _busy = true);
+    try {
+      await _applyParsedBackup(parsed);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('恢复失败：$e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _testWebDav() async {
     setState(() => _busy = true);
     try {
@@ -307,6 +403,22 @@ class _BackupRestorePageState extends ConsumerState<BackupRestorePage> {
                         onPressed: _busy ? null : _importLocal,
                         icon: const Icon(Icons.upload_file_rounded, size: 18),
                         label: const Text('从本机恢复'),
+                      ),
+                    ),
+                    PressScale(
+                      style: AppPress.pill,
+                      child: OutlinedButton.icon(
+                        onPressed: _busy ? null : _exportClipboard,
+                        icon: const Icon(Icons.content_copy_rounded, size: 18),
+                        label: const Text('导出至剪贴板'),
+                      ),
+                    ),
+                    PressScale(
+                      style: AppPress.pill,
+                      child: OutlinedButton.icon(
+                        onPressed: _busy ? null : _importClipboard,
+                        icon: const Icon(Icons.content_paste_go_rounded, size: 18),
+                        label: const Text('从剪贴板导入'),
                       ),
                     ),
                   ],
