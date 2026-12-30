@@ -4,33 +4,33 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Top rounded horizontal bar -->
+    <!-- Top rounded horizontal bar (exact 46% width inside 72dp safe mask) -->
     <path
-        android:pathData="M35,37.2 H73"
+        android:pathData="M39.4,39.2 H68.6"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="5.4"
+        android:strokeWidth="4.2"
         android:strokeLineCap="round" />
-    <!-- Middle hollow rounded rectangle (口) -->
+    <!-- Compact chunky rounded hollow box (口) -->
     <path
-        android:pathData="M42.8,46 H65.2 A2.8,2.8 0 0 1 68,48.8 V56.2 A2.8,2.8 0 0 1 65.2,59 H42.8 A2.8,2.8 0 0 1 40,56.2 V48.8 A2.8,2.8 0 0 1 42.8,46 Z"
+        android:pathData="M45.95,47.45 H62.05 A2.6,2.6 0 0 1 64.65,50.05 V54.55 A2.6,2.6 0 0 1 62.05,57.15 H45.95 A2.6,2.6 0 0 1 43.35,54.55 V50.05 A2.6,2.6 0 0 1 45.95,47.45 Z"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="5.0"
+        android:strokeWidth="4.3"
         android:strokeLineJoin="round" />
-    <!-- Left and right symmetrical feet -->
+    <!-- Two short chunky symmetrical legs tucked cleanly between 口 and bottom bar -->
     <path
-        android:pathData="M44.6,63.2 L47.2,68.8"
+        android:pathData="M46.2,60.6 L47.6,66.4"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="5.0"
+        android:strokeWidth="4.3"
         android:strokeLineCap="round" />
     <path
-        android:pathData="M63.4,63.2 L60.8,68.8"
+        android:pathData="M61.8,60.6 L60.4,66.4"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="5.0"
+        android:strokeWidth="4.3"
         android:strokeLineCap="round" />
-    <!-- Bottom rounded horizontal bar -->
+    <!-- Bottom rounded horizontal bar (equal width to top bar) -->
     <path
-        android:pathData="M33.2,71.8 H74.8"
+        android:pathData="M39.4,68.2 H68.6"
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="5.4"
+        android:strokeWidth="4.2"
         android:strokeLineCap="round" />
 </vector>
