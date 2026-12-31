@@ -295,19 +295,36 @@ class DoubanApi {
     String orderBy = 'hot',
   }) async {
     final t = (type == 'tv') ? 'tv' : 'movie';
-    final res = await _dio.get<Map<String, dynamic>>(
-      '/$t/$id/interests',
-      queryParameters: {'start': start, 'count': count, 'order_by': orderBy},
-      options: _options(),
-    );
-    final raw = (res.data?['interests'] as List?) ?? const [];
-    final total = (res.data?['total'] as num?)?.toInt() ?? raw.length;
-    final list = raw
-        .whereType<Map<String, dynamic>>()
-        .map(ShortComment.fromJson)
-        .where((c) => c.comment.isNotEmpty)
-        .toList();
-    return (list, total);
+    final candidates = orderBy == 'latest' ? const ['latest', 'time'] : [orderBy];
+    Object? lastErr;
+    for (final order in candidates) {
+      try {
+        final res = await _dio.get<Map<String, dynamic>>(
+          '/$t/$id/interests',
+          queryParameters: {
+            'start': start,
+            'count': count,
+            'order_by': order,
+            'status': 'done',
+            'following': 0,
+            'for_mobile': 1,
+          },
+          options: _options(referer: 'https://m.douban.com/$t/subject/$id/'),
+        );
+        final raw = (res.data?['interests'] as List?) ?? const [];
+        final total = (res.data?['total'] as num?)?.toInt() ?? raw.length;
+        final list = raw
+            .whereType<Map<String, dynamic>>()
+            .map(ShortComment.fromJson)
+            .where((c) => c.comment.isNotEmpty)
+            .toList();
+        return (list, total);
+      } catch (e) {
+        lastErr = e;
+        if (order == candidates.last) rethrow;
+      }
+    }
+    throw lastErr ?? StateError('加载短评失败');
   }
 
   Future<(List<ReviewItem>, int)> fetchSubjectReviews(

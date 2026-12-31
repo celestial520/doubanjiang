@@ -41,6 +41,8 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
   List<ShortComment> _comments = const [];
   int _commentsTotal = 0;
   String _commentOrder = 'hot';
+  bool _commentsLoading = false;
+  int _commentOrderReqId = 0;
   List<ReviewItem> _reviews = const [];
   int _reviewsTotal = 0;
   List<SubjectItem> _recommendations = const [];
@@ -171,7 +173,12 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
 
   Future<void> _switchCommentOrder(String order) async {
     if (order == _commentOrder || _item == null) return;
-    setState(() => _commentOrder = order);
+    final prevOrder = _commentOrder;
+    final reqId = ++_commentOrderReqId;
+    setState(() {
+      _commentOrder = order;
+      _commentsLoading = true;
+    });
     try {
       final (list, total) = await ref.read(doubanApiProvider).fetchSubjectInterests(
             _item!.effectiveType,
@@ -179,12 +186,27 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
             count: 6,
             orderBy: order,
           );
-      if (!mounted || _commentOrder != order) return;
+      if (!mounted || reqId != _commentOrderReqId) return;
       setState(() {
         _comments = list;
         _commentsTotal = total;
+        _commentsLoading = false;
       });
-    } catch (_) {}
+    } catch (_) {
+      if (!mounted || reqId != _commentOrderReqId) return;
+      setState(() {
+        _commentOrder = prevOrder;
+        _commentsLoading = false;
+      });
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('切换短评排序失败，请重试'),
+            duration: Duration(milliseconds: 1600),
+          ),
+        );
+    }
   }
 
   Future<bool> _ensureLoggedIn() async {
@@ -830,16 +852,30 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                           ),
                         ],
                       ),
+                      if (_commentsLoading) ...[
+                        const SizedBox(height: 8),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(2),
+                          child: const LinearProgressIndicator(
+                            minHeight: 2.5,
+                            color: DoubanColors.green,
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 10),
-                      ..._comments.asMap().entries.map((e) {
-                        final c = e.value;
-                        return Column(
+                      AnimatedOpacity(
+                        opacity: _commentsLoading ? 0.5 : 1.0,
+                        duration: const Duration(milliseconds: 160),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (e.key > 0) const Divider(height: 20),
-                            _CommentTile(comment: c),
+                            for (final e in _comments.asMap().entries) ...[
+                              if (e.key > 0) const Divider(height: 20),
+                              _CommentTile(comment: e.value),
+                            ],
                           ],
-                        );
-                      }),
+                        ),
+                      ),
                       const SizedBox(height: 10),
                       Center(
                         child: TextButton(
@@ -1210,25 +1246,48 @@ class _OrderToggle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final opt in const [('hot', '热门'), ('latest', '最新')])
-          GestureDetector(
-            onTap: () => onChanged(opt.$1),
-            child: Padding(
-              padding: const EdgeInsets.only(left: 10),
-              child: Text(
-                opt.$2,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: value == opt.$1 ? FontWeight.w700 : FontWeight.w500,
-                  color: value == opt.$1 ? DoubanColors.green : Colors.grey,
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.black.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final opt in const [('hot', '热门'), ('latest', '最新')])
+            Material(
+              color: value == opt.$1
+                  ? DoubanColors.green.withValues(alpha: isDark ? 0.24 : 0.14)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(999),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () => onChanged(opt.$1),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 5,
+                  ),
+                  child: Text(
+                    opt.$2,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight:
+                          value == opt.$1 ? FontWeight.w700 : FontWeight.w500,
+                      color: value == opt.$1
+                          ? DoubanColors.green
+                          : Colors.grey.shade600,
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }
