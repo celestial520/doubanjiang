@@ -113,11 +113,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           .read(settingsProvider.notifier)
           .setDoubanApiRoute(DoubanApiRoute.official, customBaseUrl: '');
     } else {
+      final normalized = AppSettings.normalizeBaseUrl(saved);
+      final uri = Uri.tryParse(normalized);
+      final valid = uri != null &&
+          (uri.scheme == 'http' || uri.scheme == 'https') &&
+          uri.host.isNotEmpty;
+      if (!valid) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('反代地址格式无效，请输入有效的 http/https 网址')),
+        );
+        return;
+      }
       await ref
           .read(settingsProvider.notifier)
-          .setDoubanApiRoute(DoubanApiRoute.custom, customBaseUrl: saved);
+          .setDoubanApiRoute(DoubanApiRoute.custom, customBaseUrl: normalized);
     }
-    setState(() => _routeProbeText = null);
+    if (mounted) setState(() => _routeProbeText = null);
   }
 
   Future<void> _probeCurrentRoute() async {
@@ -329,8 +340,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               onTap: () {
                 PaintingBinding.instance.imageCache.clear();
                 PaintingBinding.instance.imageCache.clearLiveImages();
+                ref.read(pageCacheProvider).clearSubjectMemoryCache();
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('已清理内存图片缓存')),
+                  const SnackBar(content: Text('已清理图片与页面内存缓存')),
                 );
               },
             ),

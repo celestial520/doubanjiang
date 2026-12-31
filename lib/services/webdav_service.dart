@@ -95,18 +95,22 @@ class WebDavConfig {
   List<String> dirSegments() {
     return remoteDir
         .trim()
-        .split('/')
+        .split(RegExp(r'[/\\]+'))
         .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
+        .where((s) => s.isNotEmpty && s != '.' && s != '..')
         .toList();
   }
 
   String buildBackupFileUrl() {
     final base = normalizedBaseUrl();
     final segments = dirSegments();
-    final cleanFile = fileName.trim().isEmpty
+    final sanitizedFile = fileName
+        .trim()
+        .replaceAll(RegExp(r'[/\\]+'), '_')
+        .replaceAll('..', '_');
+    final cleanFile = sanitizedFile.isEmpty || sanitizedFile == '.'
         ? 'doubanjiang_backup.json'
-        : fileName.trim();
+        : sanitizedFile;
     final pathParts = [
       ...segments.map(Uri.encodeComponent),
       Uri.encodeComponent(cleanFile),

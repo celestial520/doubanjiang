@@ -46,7 +46,17 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
   SharedPreferences? _prefs;
   String _currentUid;
   bool _syncing = false;
+  int _syncEpoch = 0;
   final Set<String> _localMutations = {};
+  final Set<String> _removedIds = {};
+  bool _signedOut = false;
+
+  /// Subject IDs explicitly removed by the user in this session so stale
+  /// `SubjectItem.userInterest` snapshots cannot resurrect deleted marks.
+  Set<String> get removedIds => Set<String>.unmodifiable(_removedIds);
+
+  /// True after an active user explicitly signs out in this session.
+  bool get signedOut => _signedOut;
 
   static Map<String, UserInterest> _loadSync(
     SharedPreferences? prefs,
@@ -118,12 +128,19 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
   Future<void> onAuthChanged(DoubanUser? user) async {
     final nextUid = user?.uid ?? '';
     if (nextUid == _currentUid) return;
+    _syncEpoch++;
+    _syncing = false;
     _currentUid = nextUid;
+    _localMutations.clear();
+    _removedIds.clear();
     if (nextUid.isEmpty) {
+      _signedOut = true;
       state = const {};
       return;
     }
+    _signedOut = false;
     final prefs = await _getPrefs();
+    if (_currentUid != nextUid) return;
     state = _loadSync(prefs, nextUid);
     unawaited(syncFromServer(nextUid));
   }
@@ -140,7 +157,9 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
   ///   all remaining pages in the background and persists progressively so
   ///   older classics (e.g. Top 250) light up as "已看" immediately.
   Future<void> syncFromServer(String uid, {bool forceFull = false}) async {
-    if (uid.isEmpty || _syncing) return;
+    if (uid.isEmpty || uid != _currentUid) return;
+    if (_syncing && !forceFull) return;
+    final epoch = ++_syncEpoch;
     _syncing = true;
     _localMutations.clear();
     try {
@@ -161,7 +180,7 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
               .catchError((_) => (<UserInterest>[], -1)),
         ),
       );
-      if (_currentUid != uid) return;
+      if (_currentUid != uid || epoch != _syncEpoch) return;
 
       final bucketsNeedingFullCrawl = <(String, String, int, int)>[];
       for (var i = 0; i < _syncBuckets.length; i++) {
@@ -190,18 +209,18 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
       // movie:done first so Top 250 classics appear fastest).
       for (final (type, status, initialStart, total)
           in bucketsNeedingFullCrawl) {
-        if (_currentUid != uid) return;
+        if (_currentUid != uid || epoch != _syncEpoch) return;
         final bucketKey = '$type:$status';
         final cappedTotal = total.clamp(0, maxItemsPerBucket);
         var start = initialStart;
         var pagesSinceFlush = 0;
         var completed = true;
 
-        while (start < cappedTotal && _currentUid == uid) {
+        while (start < cappedTotal && _currentUid == uid && epoch == _syncEpoch) {
           if (pageDelay > Duration.zero) {
             await Future<void>.delayed(pageDelay);
           }
-          if (_currentUid != uid) return;
+          if (_currentUid != uid || epoch != _syncEpoch) return;
 
           try {
             final (items, _) = await _api.fetchUserInterests(
@@ -211,7 +230,7 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
               start: start,
               count: _pageSize,
             );
-            if (_currentUid != uid) return;
+            if (_currentUid != uid || epoch != _syncEpoch) return;
             if (items.isEmpty) break;
             _mergeItems(merged, items, fallbackStatus: status);
             start += items.length;
@@ -228,7 +247,7 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
           }
         }
 
-        if (_currentUid != uid) return;
+        if (_currentUid != uid || epoch != _syncEpoch) return;
         _commitMerged(merged);
         await _persist();
         if (completed) {
@@ -244,7 +263,9 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
     } catch (_) {
       // 静默降级，保留本地缓存
     } finally {
-      _syncing = false;
+      if (epoch == _syncEpoch) {
+        _syncing = false;
+      }
     }
   }
 
@@ -288,7 +309,10 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
     Map<String, UserInterest>? updated;
     for (final item in items) {
       final interest = item.userInterest;
-      if (item.id.isEmpty || interest == null || interest.status.isEmpty) {
+      if (item.id.isEmpty ||
+          interest == null ||
+          interest.status.isEmpty ||
+          _removedIds.contains(item.id)) {
         continue;
       }
       final prev = state[item.id];
@@ -325,19 +349,25 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
     final prev = state[subjectId];
     final wasWish = prev?.status == 'wish';
     if (wasWish) {
+      _removedIds.add(subjectId);
       final next = Map<String, UserInterest>.from(state)..remove(subjectId);
       state = next;
       try {
-        await _api.removeInterest(subjectId);
+        final ok = await _api.removeInterest(subjectId);
+        if (!ok) {
+          throw StateError('取消想看失败，请重试');
+        }
         await _persist();
         return false;
       } catch (e) {
+        _removedIds.remove(subjectId);
         final rollback = Map<String, UserInterest>.from(state);
         if (prev != null) rollback[subjectId] = prev;
         state = rollback;
         rethrow;
       }
     } else {
+      _removedIds.remove(subjectId);
       final optimistic = const UserInterest(status: 'wish');
       state = {...state, subjectId: optimistic};
       try {
@@ -372,6 +402,7 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
       comment: comment,
       tags: tags,
     );
+    _removedIds.remove(subjectId);
     state = {
       ...state,
       subjectId: UserInterest(
@@ -390,7 +421,11 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
 
   Future<void> removeInterest(String subjectId) async {
     _localMutations.add(subjectId);
-    await _api.removeInterest(subjectId);
+    final ok = await _api.removeInterest(subjectId);
+    if (!ok) {
+      throw StateError('删除标记失败，请重试');
+    }
+    _removedIds.add(subjectId);
     final next = Map<String, UserInterest>.from(state)..remove(subjectId);
     state = next;
     await _persist();

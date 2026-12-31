@@ -14,9 +14,14 @@ import 'douban_widgets.dart';
 /// reactive [interestsMap] over stale item snapshots.
 UserInterest? resolveEffectiveInterest(
   SubjectItem item,
-  Map<String, UserInterest> interestsMap,
-) {
-  return interestsMap[item.id] ?? item.userInterest;
+  Map<String, UserInterest> interestsMap, {
+  bool isLoggedIn = true,
+  Set<String> removedIds = const {},
+}) {
+  if (interestsMap.containsKey(item.id)) return interestsMap[item.id];
+  if (removedIds.contains(item.id)) return null;
+  if (!isLoggedIn && interestsMap.isEmpty) return null;
+  return item.userInterest;
 }
 
 /// Compact translucent status badge rendered on poster cards (`已看` / `想看` / `在看`).
@@ -116,6 +121,7 @@ class _QuickInterestActionsState extends ConsumerState<QuickInterestActions> {
       final nowWish = await ref
           .read(userInterestsProvider.notifier)
           .quickToggleWish(widget.item.id);
+      ref.read(pageCacheProvider).invalidateSubjectDetail(widget.item.id);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -160,6 +166,7 @@ class _QuickInterestActionsState extends ConsumerState<QuickInterestActions> {
             comment: comment,
             tags: tags,
           );
+          ref.read(pageCacheProvider).invalidateSubjectDetail(widget.item.id);
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
@@ -171,6 +178,7 @@ class _QuickInterestActionsState extends ConsumerState<QuickInterestActions> {
         },
         onRemove: () async {
           await notifier.removeInterest(widget.item.id);
+          ref.read(pageCacheProvider).invalidateSubjectDetail(widget.item.id);
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
@@ -187,7 +195,14 @@ class _QuickInterestActionsState extends ConsumerState<QuickInterestActions> {
   @override
   Widget build(BuildContext context) {
     final interests = ref.watch(userInterestsProvider);
-    final effective = resolveEffectiveInterest(widget.item, interests);
+    final isLoggedIn = ref.watch(authProvider) != null || !ref.read(userInterestsProvider.notifier).signedOut;
+    final removedIds = ref.read(userInterestsProvider.notifier).removedIds;
+    final effective = resolveEffectiveInterest(
+      widget.item,
+      interests,
+      isLoggedIn: isLoggedIn,
+      removedIds: removedIds,
+    );
     final isWish = effective?.status == 'wish';
     final isDone = effective?.status == 'done';
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -321,7 +336,14 @@ class SubjectPosterWithBadge extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final interests = ref.watch(userInterestsProvider);
-    final effective = resolveEffectiveInterest(item, interests);
+    final isLoggedIn = ref.watch(authProvider) != null || !ref.read(userInterestsProvider.notifier).signedOut;
+    final removedIds = ref.read(userInterestsProvider.notifier).removedIds;
+    final effective = resolveEffectiveInterest(
+      item,
+      interests,
+      isLoggedIn: isLoggedIn,
+      removedIds: removedIds,
+    );
     return SizedBox(
       width: width,
       height: height,

@@ -44,13 +44,22 @@ class _TrailerPlayerPageState extends State<TrailerPlayerPage> {
   String? _error;
   Timer? _hideTimer;
 
-  TrailerItem get _currentTrailer => widget.trailers[_currentIndex];
+  int _loadSeq = 0;
+
+  TrailerItem? get _currentTrailer =>
+      widget.trailers.isEmpty ? null : widget.trailers[_currentIndex];
 
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialIndex.clamp(0, widget.trailers.length - 1);
-    _loadTrailer(_currentIndex);
+    if (widget.trailers.isEmpty) {
+      _currentIndex = 0;
+      _initializing = false;
+      _error = '暂无可播放的预告片';
+    } else {
+      _currentIndex = widget.initialIndex.clamp(0, widget.trailers.length - 1);
+      _loadTrailer(_currentIndex);
+    }
   }
 
   @override
@@ -97,6 +106,8 @@ class _TrailerPlayerPageState extends State<TrailerPlayerPage> {
   }
 
   Future<void> _loadTrailer(int index) async {
+    if (widget.trailers.isEmpty) return;
+    final seq = ++_loadSeq;
     _hideTimer?.cancel();
     final old = _controller;
     _controller = null;
@@ -105,16 +116,21 @@ class _TrailerPlayerPageState extends State<TrailerPlayerPage> {
       await old.dispose();
     }
 
-    if (!mounted) return;
+    if (!mounted || seq != _loadSeq) return;
+    final safeIdx = index.clamp(0, widget.trailers.length - 1);
     setState(() {
-      _currentIndex = index;
+      _currentIndex = safeIdx;
       _initializing = true;
       _error = null;
       _showControls = true;
     });
 
-    final url = _currentTrailer.videoUrl.trim();
-    if (url.isEmpty) {
+    final url = _currentTrailer?.videoUrl.trim() ?? '';
+    final parsedUri = Uri.tryParse(url);
+    final validHttp = parsedUri != null &&
+        (parsedUri.scheme == 'http' || parsedUri.scheme == 'https') &&
+        parsedUri.host.isNotEmpty;
+    if (url.isEmpty || (widget.controllerBuilder == null && !validHttp)) {
       setState(() {
         _initializing = false;
         _error = '该预告片暂无可播放的视频地址';
@@ -122,26 +138,40 @@ class _TrailerPlayerPageState extends State<TrailerPlayerPage> {
       return;
     }
 
+    VideoPlayerController? ctrl;
     try {
-      final ctrl = widget.controllerBuilder != null
+      ctrl = widget.controllerBuilder != null
           ? widget.controllerBuilder!(url)
           : VideoPlayerController.networkUrl(
-              Uri.parse(url),
+              parsedUri!,
               httpHeaders: DoubanApi.trailerHeaders,
             );
       _controller = ctrl;
       ctrl.addListener(_onVideoTick);
       await ctrl.initialize();
-      if (!mounted || _controller != ctrl) return;
+      if (!mounted || seq != _loadSeq || _controller != ctrl) {
+        ctrl.removeListener(_onVideoTick);
+        await ctrl.dispose();
+        return;
+      }
       await ctrl.setVolume(_isMuted ? 0.0 : 1.0);
       await ctrl.play();
+      if (!mounted || seq != _loadSeq || _controller != ctrl) return;
       setState(() {
         _initializing = false;
         _error = null;
       });
       _scheduleHideControls();
     } catch (_) {
-      if (!mounted) return;
+      if (ctrl != null && _controller == ctrl) {
+        _controller = null;
+        ctrl.removeListener(_onVideoTick);
+        await ctrl.dispose();
+      } else if (ctrl != null) {
+        ctrl.removeListener(_onVideoTick);
+        await ctrl.dispose();
+      }
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _initializing = false;
         _error = '预告片加载失败，可重试或在浏览器中打开';
@@ -209,9 +239,10 @@ class _TrailerPlayerPageState extends State<TrailerPlayerPage> {
   }
 
   Future<void> _openExternally() async {
-    final url = _currentTrailer.videoUrl.trim();
-    if (url.isEmpty) return;
-    await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    final url = _currentTrailer?.videoUrl.trim() ?? '';
+    final uri = Uri.tryParse(url);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return;
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
   String _formatDuration(Duration d) {
@@ -237,7 +268,14 @@ class _TrailerPlayerPageState extends State<TrailerPlayerPage> {
         : 1.0;
     final currentMs = position.inMilliseconds.toDouble().clamp(0.0, maxMs);
 
-    return Scaffold(
+    return PopScope(
+      canPop: !_isFullscreen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _isFullscreen) {
+          _toggleFullscreen();
+        }
+      },
+      child: Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
         top: !_isFullscreen,
@@ -305,8 +343,8 @@ class _TrailerPlayerPageState extends State<TrailerPlayerPage> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
-                                  _currentTrailer.title.isNotEmpty
-                                      ? _currentTrailer.title
+                                  (_currentTrailer?.title.isNotEmpty ?? false)
+                                      ? _currentTrailer!.title
                                       : '预告片',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -496,6 +534,7 @@ class _TrailerPlayerPageState extends State<TrailerPlayerPage> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

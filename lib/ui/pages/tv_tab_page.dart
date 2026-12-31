@@ -179,6 +179,12 @@ class _TvTabPageState extends ConsumerState<TvTabPage> {
               ),
             ),
       );
+    } catch (_) {
+      if (mounted && _activeCatId == id) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('切换「$label」失败，请检查网络后重试')),
+        );
+      }
     } finally {
       if (mounted && _activeCatId == id) {
         setState(() => _switchingCat = false);

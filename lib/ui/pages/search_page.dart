@@ -39,8 +39,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   bool _searching = false;
   bool _loadingMore = false;
   String? _error;
-  int _total = 0;
+  int _rawOffset = 0;
+  int _searchSeq = 0;
+  bool _hasMore = true;
   final List<SubjectItem> _results = [];
+  final Set<String> _seenIds = {};
 
   @override
   void initState() {
@@ -60,8 +63,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   void _onScroll() {
-    if (_loadingMore || _searching || _lastQuery.isEmpty) return;
-    if (_results.length >= _total) return;
+    if (_loadingMore || _searching || _lastQuery.isEmpty || !_hasMore) return;
     if (_scrollCtrl.position.pixels >=
         _scrollCtrl.position.maxScrollExtent - 280) {
       _runSearch(_lastQuery, reset: false);
@@ -71,6 +73,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   Future<void> _runSearch(String raw, {bool reset = true}) async {
     final q = raw.trim();
     if (q.isEmpty) return;
+    final seq = reset ? ++_searchSeq : _searchSeq;
+    const pageSize = 20;
     if (reset) {
       _focus.unfocus();
       _ctrl.text = q;
@@ -79,29 +83,38 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       setState(() {
         _lastQuery = q;
         _searching = true;
+        _loadingMore = false;
         _error = null;
         _results.clear();
-        _total = 0;
+        _seenIds.clear();
+        _rawOffset = 0;
+        _hasMore = true;
       });
     } else {
       setState(() => _loadingMore = true);
     }
+    final requestStart = reset ? 0 : _rawOffset;
     try {
       final (items, total) = await ref.read(doubanApiProvider).searchSubjects(
             q,
-            start: reset ? 0 : _results.length,
-            count: 20,
+            start: requestStart,
+            count: pageSize,
           );
-      if (!mounted || _lastQuery != q) return;
+      if (!mounted || seq != _searchSeq || _lastQuery != q) return;
       ref.read(userInterestsProvider.notifier).recordFromSubjects(items);
       setState(() {
-        _results.addAll(items);
-        _total = total;
+        for (final item in items) {
+          if (_seenIds.add(item.id)) {
+            _results.add(item);
+          }
+        }
+        _rawOffset = requestStart + pageSize;
+        _hasMore = items.isNotEmpty && _rawOffset < total;
         _searching = false;
         _loadingMore = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || seq != _searchSeq) return;
       setState(() {
         _error = '搜索失败，请稍后重试';
         _searching = false;

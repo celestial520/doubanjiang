@@ -159,7 +159,10 @@ class BackupService {
     String fileName = 'doubanjiang_backup.json',
   }) async {
     final dir = await getTemporaryDirectory();
-    final file = File(p.join(dir.path, fileName));
+    final safeName = p.basename(fileName).trim().isEmpty
+        ? 'doubanjiang_backup.json'
+        : p.basename(fileName).trim();
+    final file = File(p.join(dir.path, safeName));
     await file.writeAsString(content, flush: true);
     await _shareChannel.invokeMethod<bool>('shareFile', {
       'path': file.path,

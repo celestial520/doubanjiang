@@ -99,6 +99,7 @@ class _BackupRestorePageState extends ConsumerState<BackupRestorePage> {
     }
     if (_includeCredentials && payload.account != null) {
       await ref.read(authProvider.notifier).restoreUser(payload.account!);
+      ref.read(pageCacheProvider).clearSubjectMemoryCache();
     }
     final summary =
         '已恢复：设置${payload.settings != null ? '✓' : '—'} · 搜索历史 ${payload.searchHistory.length} 条 · 账号${_includeCredentials && payload.account != null ? '(${payload.account!.uid})' : '未覆盖'}';

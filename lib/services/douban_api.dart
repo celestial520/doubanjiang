@@ -405,9 +405,12 @@ class DoubanApi {
     final loc = d['loc'];
     final locName = loc is Map ? (loc['name']?.toString() ?? '') : '';
     final cookies = overrideCookies ?? _cookies;
+    final rawName = d['name']?.toString().trim() ?? '';
     return DoubanUser(
-      uid: d['id']?.toString() ?? uid,
-      name: d['name']?.toString() ?? '豆友$uid',
+      uid: d['id']?.toString().trim().isNotEmpty == true
+          ? d['id'].toString().trim()
+          : uid,
+      name: rawName.isNotEmpty ? rawName : '豆友$uid',
       avatar: normalizeAvatarUrl(d['large_avatar'] ?? d['avatar'], d),
       intro: d['intro']?.toString() ?? '',
       locName: locName,
@@ -513,7 +516,17 @@ class DoubanApi {
         validateStatus: (s) => s != null && s < 500,
       ),
     );
-    return res.statusCode == 200;
+    if (res.statusCode == 200) {
+      final data = res.data;
+      if (data is Map) {
+        final r = data['r'];
+        if (r == null || r == 0 || r == false) return true;
+        final msg = data['msg']?.toString().trim() ?? '';
+        throw StateError(msg.isNotEmpty ? msg : '取消标记失败，请重新登录后重试');
+      }
+      return true;
+    }
+    throw StateError('取消标记失败（HTTP ${res.statusCode}），请重新登录后重试');
   }
 
 

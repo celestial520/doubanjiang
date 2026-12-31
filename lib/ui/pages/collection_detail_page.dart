@@ -32,8 +32,10 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
   final _scrollCtrl = ScrollController();
   final List<SubjectItem> _items = [];
   int _total = 0;
+  int _loadReqId = 0;
   bool _loading = true;
   bool _loadingMore = false;
+  bool _hasMore = true;
   bool _gridMode = false;
   String? _error;
 
@@ -51,7 +53,7 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
   }
 
   void _onScroll() {
-    if (_loadingMore || _loading) return;
+    if (_loadingMore || _loading || !_hasMore) return;
     if (_items.length >= _total) return;
     if (_scrollCtrl.position.pixels >=
         _scrollCtrl.position.maxScrollExtent - 320) {
@@ -60,9 +62,12 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
   }
 
   Future<void> _load({required bool reset}) async {
+    final reqId = reset ? ++_loadReqId : _loadReqId;
     if (reset) {
       setState(() {
         _loading = true;
+        _loadingMore = false;
+        _hasMore = true;
         _error = null;
       });
     } else {
@@ -74,17 +79,18 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
             start: reset ? 0 : _items.length,
             count: 20,
           );
-      if (!mounted) return;
+      if (!mounted || reqId != _loadReqId) return;
       ref.read(userInterestsProvider.notifier).recordFromSubjects(res.items);
       setState(() {
         if (reset) _items.clear();
         _items.addAll(res.items);
         _total = res.total;
+        _hasMore = res.items.isNotEmpty && _items.length < res.total;
         _loading = false;
         _loadingMore = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || reqId != _loadReqId) return;
       setState(() {
         _error = '加载列表失败，请重试';
         _loading = false;

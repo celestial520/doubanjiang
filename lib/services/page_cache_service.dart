@@ -256,6 +256,10 @@ class PageCacheService {
     _subjectMemoryCache.remove(subjectId);
   }
 
+  void clearSubjectMemoryCache() {
+    _subjectMemoryCache.clear();
+  }
+
   static MovieHomeSnapshot? _parseMovieHome(String? raw) {
     if (raw == null || raw.isEmpty) return null;
     try {

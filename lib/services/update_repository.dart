@@ -422,6 +422,11 @@ class UpdateRepository {
         '下载的安装包大小异常（预期 $expectedSizeBytes 字节，实际 $actualSize 字节）',
       );
     }
+    final header = await completed.openRead(0, 4).expand((b) => b).toList();
+    if (!_looksLikeZipHeader(header)) {
+      await completed.delete();
+      throw const FormatException('下载的文件不是有效的 APK 安装包，请切换加速线路重试');
+    }
 
     final targetFile = File(targetPath);
     if (await targetFile.exists()) {

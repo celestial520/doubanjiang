@@ -34,9 +34,11 @@ class _CelebrityDetailPageState extends ConsumerState<CelebrityDetailPage> {
   CelebrityDetail? _detail;
   final List<CelebrityWork> _works = [];
   int _total = 0;
+  int _worksReqId = 0;
   String _sortBy = 'vote'; // 'vote' | 'time'
   bool _loadingWorks = true;
   bool _loadingMore = false;
+  bool _hasMore = true;
   bool _expandIntro = false;
   String? _error;
 
@@ -55,7 +57,7 @@ class _CelebrityDetailPageState extends ConsumerState<CelebrityDetailPage> {
   }
 
   void _onScroll() {
-    if (_loadingWorks || _loadingMore) return;
+    if (_loadingWorks || _loadingMore || !_hasMore) return;
     if (_works.length >= _total) return;
     if (_scrollCtrl.position.pixels >=
         _scrollCtrl.position.maxScrollExtent - 320) {
@@ -76,9 +78,13 @@ class _CelebrityDetailPageState extends ConsumerState<CelebrityDetailPage> {
   }
 
   Future<void> _loadWorks({required bool reset}) async {
+    final reqId = reset ? ++_worksReqId : _worksReqId;
+    final reqSort = _sortBy;
     if (reset) {
       setState(() {
         _loadingWorks = true;
+        _loadingMore = false;
+        _hasMore = true;
         _error = null;
       });
     } else {
@@ -90,10 +96,10 @@ class _CelebrityDetailPageState extends ConsumerState<CelebrityDetailPage> {
                 widget.credit.id,
                 start: reset ? 0 : _works.length,
                 count: 20,
-                sortBy: _sortBy,
+                sortBy: reqSort,
                 fallbackName: widget.credit.name,
               );
-      if (!mounted) return;
+      if (!mounted || reqId != _worksReqId || reqSort != _sortBy) return;
       ref
           .read(userInterestsProvider.notifier)
           .recordFromSubjects(list.map((w) => w.subject));
@@ -101,11 +107,12 @@ class _CelebrityDetailPageState extends ConsumerState<CelebrityDetailPage> {
         if (reset) _works.clear();
         _works.addAll(list);
         _total = total;
+        _hasMore = list.isNotEmpty && _works.length < total;
         _loadingWorks = false;
         _loadingMore = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || reqId != _worksReqId) return;
       setState(() {
         _error = '加载作品列表失败，请重试';
         _loadingWorks = false;

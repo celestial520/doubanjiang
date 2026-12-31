@@ -158,14 +158,18 @@ class _LoginWebViewPageState extends ConsumerState<LoginWebViewPage> {
           if (mounted) setState(() => _progress = p / 100.0);
         },
         onLoadStop: (_, url) {
-          final u = url?.toString() ?? '';
-          if (u.contains('douban.com') && !u.contains('passport/login')) {
+          final host = url?.host.toLowerCase() ?? '';
+          final path = url?.path ?? '';
+          final isDouban = host == 'douban.com' || host.endsWith('.douban.com');
+          if (isDouban && !path.contains('passport/login')) {
             _tryCaptureLogin();
           }
         },
         onUpdateVisitedHistory: (_, url, __) {
-          final u = url?.toString() ?? '';
-          if (u.contains('douban.com') && !u.contains('passport/login')) {
+          final host = url?.host.toLowerCase() ?? '';
+          final path = url?.path ?? '';
+          final isDouban = host == 'douban.com' || host.endsWith('.douban.com');
+          if (isDouban && !path.contains('passport/login')) {
             _tryCaptureLogin();
           }
         },

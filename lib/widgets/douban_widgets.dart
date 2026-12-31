@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/theme.dart';
 import '../core/ui_motion.dart';
 import '../models/douban_models.dart';
+import '../providers/app_providers.dart';
 import '../providers/user_interests_provider.dart';
 import '../services/douban_api.dart';
 import 'subject_quick_actions.dart';
@@ -332,7 +333,14 @@ class PosterGridCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final interests = ref.watch(userInterestsProvider);
-    final effectiveInterest = resolveEffectiveInterest(item, interests);
+    final isLoggedIn = ref.watch(authProvider) != null || !ref.read(userInterestsProvider.notifier).signedOut;
+    final removedIds = ref.read(userInterestsProvider.notifier).removedIds;
+    final effectiveInterest = resolveEffectiveInterest(
+      item,
+      interests,
+      isLoggedIn: isLoggedIn,
+      removedIds: removedIds,
+    );
     return PressScale(
       style: AppPress.card,
       child: GestureDetector(

@@ -85,6 +85,9 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
 
     try {
       final detail = await api.fetchSubjectDetail(widget.subjectType, widget.subjectId);
+      if (detail.id.isEmpty) {
+        throw StateError('影片详情返回为空');
+      }
       final type = detail.effectiveType;
       interestsNotifier.recordFromSubjects([detail]);
       if (mounted) {
@@ -218,6 +221,8 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
     final currentInterest = resolveEffectiveInterest(
       item,
       ref.read(userInterestsProvider),
+      isLoggedIn: ref.read(authProvider) != null || !interestsNotifier.signedOut,
+      removedIds: interestsNotifier.removedIds,
     );
     final updated = await showModalBottomSheet<bool>(
       context: context,
@@ -316,17 +321,27 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
         body: Center(child: CircularProgressIndicator()),
       );
     }
-    if (_error != null && item == null) {
+    if ((_error != null || item == null) && item == null) {
       return Scaffold(
         appBar: AppBar(),
-        body: ErrorRetryView(message: _error!, onRetry: _loadAll),
+        body: ErrorRetryView(
+          message: _error ?? '加载影片详情失败，请重试',
+          onRetry: _loadAll,
+        ),
       );
     }
     final interestsMap = ref.watch(userInterestsProvider);
-    final effectiveInterest = resolveEffectiveInterest(item!, interestsMap);
+    final isLoggedIn = ref.watch(authProvider) != null || !ref.read(userInterestsProvider.notifier).signedOut;
+    final removedIds = ref.read(userInterestsProvider.notifier).removedIds;
+    final effectiveInterest = resolveEffectiveInterest(
+      item,
+      interestsMap,
+      isLoggedIn: isLoggedIn,
+      removedIds: removedIds,
+    );
     final s = effectiveInterest != null
         ? item.copyWith(userInterest: effectiveInterest)
-        : item;
+        : item.copyWith(clearInterest: true);
 
     return Scaffold(
       backgroundColor: isDark ? DoubanColors.darkBg : DoubanColors.lightBg,
@@ -1254,8 +1269,11 @@ class _AllCommentsPageState extends ConsumerState<_AllCommentsPage> {
   final List<ShortComment> _items = [];
   String _order = 'hot';
   int _total = 0;
+  int _reqId = 0;
   bool _loading = true;
   bool _loadingMore = false;
+  bool _hasMore = true;
+  String? _error;
 
   @override
   void initState() {
@@ -1271,7 +1289,7 @@ class _AllCommentsPageState extends ConsumerState<_AllCommentsPage> {
   }
 
   void _onScroll() {
-    if (_loadingMore || _loading || _items.length >= _total) return;
+    if (_loadingMore || _loading || !_hasMore || _items.length >= _total) return;
     if (_scrollCtrl.position.pixels >=
         _scrollCtrl.position.maxScrollExtent - 280) {
       _load(reset: false);
@@ -1279,9 +1297,14 @@ class _AllCommentsPageState extends ConsumerState<_AllCommentsPage> {
   }
 
   Future<void> _load({required bool reset}) async {
+    final reqId = reset ? ++_reqId : _reqId;
+    final reqOrder = _order;
     setState(() {
       if (reset) {
         _loading = true;
+        _loadingMore = false;
+        _hasMore = true;
+        _error = null;
       } else {
         _loadingMore = true;
       }
@@ -1292,19 +1315,21 @@ class _AllCommentsPageState extends ConsumerState<_AllCommentsPage> {
             widget.subjectId,
             start: reset ? 0 : _items.length,
             count: 20,
-            orderBy: _order,
+            orderBy: reqOrder,
           );
-      if (!mounted) return;
+      if (!mounted || reqId != _reqId || reqOrder != _order) return;
       setState(() {
         if (reset) _items.clear();
         _items.addAll(list);
         _total = total;
+        _hasMore = list.isNotEmpty && _items.length < total;
         _loading = false;
         _loadingMore = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || reqId != _reqId) return;
       setState(() {
+        _error = '加载短评失败，请重试';
         _loading = false;
         _loadingMore = false;
       });
@@ -1337,7 +1362,9 @@ class _AllCommentsPageState extends ConsumerState<_AllCommentsPage> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : ListView.separated(
+          : _error != null && _items.isEmpty
+              ? ErrorRetryView(message: _error!, onRetry: () => _load(reset: true))
+              : ListView.separated(
               controller: _scrollCtrl,
               padding: const EdgeInsets.all(16),
               itemCount: _items.length + (_loadingMore ? 1 : 0),

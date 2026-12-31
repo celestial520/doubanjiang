@@ -43,8 +43,15 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
   Future<void> _ensureInterests(DoubanUser user, {bool force = false}) async {
     final key = '${user.uid}_${_type}_$_status';
     if (!force && _loadedKey == key) return;
+    final switching = _loadedKey != key;
     _loadedKey = key;
-    setState(() => _loadingInterests = true);
+    setState(() {
+      _loadingInterests = true;
+      if (switching) {
+        _interests = const [];
+        _total = 0;
+      }
+    });
     try {
       final (list, total) = await ref.read(doubanApiProvider).fetchUserInterests(
             user.uid,
@@ -59,7 +66,8 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
         _loadingInterests = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || _loadedKey != key) return;
+      _loadedKey = null;
       setState(() => _loadingInterests = false);
     }
   }
@@ -230,6 +238,8 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
                         TextButton(
                           onPressed: () async {
                             await ref.read(authProvider.notifier).signOut();
+                            ref.read(pageCacheProvider).clearSubjectMemoryCache();
+                            if (!mounted) return;
                             setState(() {
                               _interests = const [];
                               _total = 0;

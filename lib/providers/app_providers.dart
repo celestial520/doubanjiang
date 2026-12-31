@@ -173,6 +173,7 @@ class AuthNotifier extends StateNotifier<DoubanUser?> {
   }
 
   Future<void> signOut() async {
+    _profileRefreshedThisSession = false;
     _api.clearAuth();
     await AuthStorage.clearUser();
     state = null;

@@ -230,7 +230,12 @@ class MainActivity : FlutterActivity() {
                 return
             }
             try {
-                contentResolver.openOutputStream(data.data!!, "wt")?.use { out ->
+                val outStream = contentResolver.openOutputStream(data.data!!, "wt")
+                if (outStream == null) {
+                    cb.error("WRITE_FAILED", "无法打开目标文件输出流", null)
+                    return
+                }
+                outStream.use { out ->
                     out.write(content.toByteArray(Charsets.UTF_8))
                     out.flush()
                 }
@@ -249,7 +254,12 @@ class MainActivity : FlutterActivity() {
                 return
             }
             try {
-                val text = contentResolver.openInputStream(data.data!!)?.use { input ->
+                val inStream = contentResolver.openInputStream(data.data!!)
+                if (inStream == null) {
+                    cb.error("READ_FAILED", "无法打开所选备份文件", null)
+                    return
+                }
+                val text = inStream.use { input ->
                     input.bufferedReader(Charsets.UTF_8).readText()
                 }
                 cb.success(text)
