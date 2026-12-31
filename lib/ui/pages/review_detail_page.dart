@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme.dart';
 import '../../models/douban_models.dart';
 import '../../providers/app_providers.dart';
-import '../../services/douban_api.dart';
 import '../../widgets/douban_widgets.dart';
 
 class ReviewDetailPage extends ConsumerStatefulWidget {
@@ -79,12 +78,10 @@ class _ReviewDetailPageState extends ConsumerState<ReviewDetailPage> {
           const SizedBox(height: 14),
           Row(
             children: [
-              CircleAvatar(
+              DoubanAvatar(
+                url: r.userAvatar,
                 radius: 16,
-                backgroundColor: Colors.grey.shade300,
-                backgroundImage: r.userAvatar.isNotEmpty
-                    ? NetworkImage(r.userAvatar, headers: DoubanApi.imageHeaders)
-                    : null,
+                fallbackName: r.userName,
               ),
               const SizedBox(width: 10),
               Expanded(

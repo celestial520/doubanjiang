@@ -35,6 +35,48 @@ class DoubanApi {
     'Referer': 'https://movie.douban.com/',
   };
 
+  static const Map<String, String> avatarHeaders = {
+    'User-Agent': mobileUserAgent,
+    'Referer': 'https://m.douban.com/',
+  };
+
+  /// Safely extracts & normalizes a Douban avatar URL from either a String
+  /// or a Map (`{large, normal, url}`), rejecting non-HTTP values and upgrading
+  /// `http://` to `https://`.
+  static String normalizeAvatarUrl(dynamic raw, [Map<String, dynamic>? parent]) {
+    String pick(dynamic v) {
+      if (v is String) {
+        final s = v.trim();
+        if (s.startsWith('https://')) return s;
+        if (s.startsWith('http://')) return 'https://${s.substring(7)}';
+        if (s.startsWith('//')) return 'https:$s';
+        return '';
+      }
+      if (v is Map) {
+        for (final k in const ['large', 'normal', 'url', 'small']) {
+          final found = pick(v[k]);
+          if (found.isNotEmpty) return found;
+        }
+      }
+      return '';
+    }
+
+    final direct = pick(raw);
+    if (direct.isNotEmpty) return direct;
+    if (parent != null) {
+      for (final k in const [
+        'large_avatar',
+        'avatar',
+        'avatar_side_icon',
+        'icon',
+      ]) {
+        final found = pick(parent[k]);
+        if (found.isNotEmpty) return found;
+      }
+    }
+    return '';
+  }
+
   final Dio _dio;
   String _cookies = '';
   String _ck = '';
@@ -366,7 +408,7 @@ class DoubanApi {
     return DoubanUser(
       uid: d['id']?.toString() ?? uid,
       name: d['name']?.toString() ?? '豆友$uid',
-      avatar: d['avatar']?.toString() ?? '',
+      avatar: normalizeAvatarUrl(d['large_avatar'] ?? d['avatar'], d),
       intro: d['intro']?.toString() ?? '',
       locName: locName,
       cookies: cookies,

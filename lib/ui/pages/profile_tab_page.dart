@@ -7,7 +7,6 @@ import '../../core/theme.dart';
 import '../../core/ui_motion.dart';
 import '../../models/douban_models.dart';
 import '../../providers/app_providers.dart';
-import '../../services/douban_api.dart';
 import '../../widgets/douban_widgets.dart';
 import '../../widgets/in_app_update_dialog.dart';
 import 'backup_restore_page.dart';
@@ -103,7 +102,11 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     if (user != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _ensureInterests(user));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(authProvider.notifier).refreshProfileIfNeeded();
+        _ensureInterests(user);
+      });
     }
 
     return Scaffold(
@@ -196,18 +199,10 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
                     )
                   : Row(
                       children: [
-                        CircleAvatar(
+                        DoubanAvatar(
+                          url: user.avatar,
                           radius: 28,
-                          backgroundColor: Colors.grey.shade300,
-                          backgroundImage: user.avatar.isNotEmpty
-                              ? NetworkImage(
-                                  user.avatar,
-                                  headers: DoubanApi.imageHeaders,
-                                )
-                              : null,
-                          child: user.avatar.isEmpty
-                              ? const Icon(Icons.person_rounded, size: 28)
-                              : null,
+                          fallbackName: user.name,
                         ),
                         const SizedBox(width: 14),
                         Expanded(

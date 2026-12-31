@@ -143,6 +143,35 @@ class AuthNotifier extends StateNotifier<DoubanUser?> {
     AppLogger.instance.info('Auth', '已从备份恢复账号: uid=${user.uid}');
   }
 
+  bool _profileRefreshedThisSession = false;
+
+  /// Silently refreshes the logged-in user's profile (avatar/nickname) once
+  /// per session so cached profiles with missing/stale avatars self-heal.
+  Future<void> refreshProfileIfNeeded({bool force = false}) async {
+    final user = state;
+    if (user == null) return;
+    final avatarInvalid = DoubanApi.normalizeAvatarUrl(user.avatar).isEmpty;
+    if (!force && _profileRefreshedThisSession && !avatarInvalid) return;
+    _profileRefreshedThisSession = true;
+    try {
+      final fresh = await _api.fetchUserProfile(
+        user.uid,
+        overrideCookies: user.cookies,
+      );
+      if (state?.uid != user.uid) return;
+      final merged = user.copyWith(
+        name: fresh.name.isNotEmpty ? fresh.name : user.name,
+        avatar: fresh.avatar.isNotEmpty ? fresh.avatar : user.avatar,
+        intro: fresh.intro.isNotEmpty ? fresh.intro : user.intro,
+        locName: fresh.locName.isNotEmpty ? fresh.locName : user.locName,
+      );
+      if (merged.avatar != user.avatar || merged.name != user.name) {
+        await AuthStorage.saveUser(merged);
+        state = merged;
+      }
+    } catch (_) {}
+  }
+
   Future<void> signOut() async {
     _api.clearAuth();
     await AuthStorage.clearUser();

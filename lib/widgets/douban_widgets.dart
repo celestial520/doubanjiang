@@ -69,6 +69,77 @@ class DoubanImage extends StatelessWidget {
   }
 }
 
+
+/// Circular Douban user avatar backed by [CachedNetworkImage] with proper
+/// Referer headers, URL normalization, and graceful fallback icon (never
+/// leaving an empty grey circle on load failure).
+class DoubanAvatar extends StatelessWidget {
+  const DoubanAvatar({
+    super.key,
+    required this.url,
+    this.radius = 24,
+    this.fallbackName = '',
+  });
+
+  final String url;
+  final double radius;
+  final String fallbackName;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final diameter = radius * 2;
+    final cleanUrl = DoubanApi.normalizeAvatarUrl(url);
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+    final memSize = (diameter * dpr).round().clamp(48, 320);
+
+    final fallback = Container(
+      width: diameter,
+      height: diameter,
+      decoration: BoxDecoration(
+        color: DoubanColors.green.withValues(alpha: isDark ? 0.22 : 0.14),
+        shape: BoxShape.circle,
+      ),
+      alignment: Alignment.center,
+      child: fallbackName.trim().isNotEmpty
+          ? Text(
+              fallbackName.trim().characters.first.toUpperCase(),
+              style: TextStyle(
+                color: DoubanColors.green,
+                fontSize: radius * 0.85,
+                fontWeight: FontWeight.w700,
+              ),
+            )
+          : Icon(
+              Icons.person_rounded,
+              size: radius * 1.05,
+              color: DoubanColors.green,
+            ),
+    );
+
+    if (cleanUrl.isEmpty) return fallback;
+
+    return ClipOval(
+      child: SizedBox(
+        width: diameter,
+        height: diameter,
+        child: CachedNetworkImage(
+          imageUrl: cleanUrl,
+          httpHeaders: DoubanApi.avatarHeaders,
+          width: diameter,
+          height: diameter,
+          memCacheWidth: memSize,
+          memCacheHeight: memSize,
+          fit: BoxFit.cover,
+          fadeInDuration: const Duration(milliseconds: 160),
+          placeholder: (_, __) => fallback,
+          errorWidget: (_, __, ___) => fallback,
+        ),
+      ),
+    );
+  }
+}
+
 class DoubanStarRow extends StatelessWidget {
   const DoubanStarRow({
     super.key,

@@ -8,7 +8,6 @@ import '../../core/ui_motion.dart';
 import '../../models/douban_models.dart';
 import '../../providers/app_providers.dart';
 import '../../providers/user_interests_provider.dart';
-import '../../services/douban_api.dart';
 import '../../services/page_cache_service.dart';
 import '../../widgets/douban_widgets.dart';
 import '../../widgets/subject_quick_actions.dart';
@@ -1173,15 +1172,10 @@ class _CommentTile extends StatelessWidget {
       children: [
         Row(
           children: [
-            CircleAvatar(
+            DoubanAvatar(
+              url: comment.userAvatar,
               radius: 13,
-              backgroundColor: Colors.grey.shade300,
-              backgroundImage: comment.userAvatar.isNotEmpty
-                  ? NetworkImage(comment.userAvatar, headers: DoubanApi.imageHeaders)
-                  : null,
-              child: comment.userAvatar.isEmpty
-                  ? const Icon(Icons.person, size: 14, color: Colors.white)
-                  : null,
+              fallbackName: comment.userName,
             ),
             const SizedBox(width: 8),
             Expanded(
