@@ -502,10 +502,11 @@ class DoubanApi {
     }
     final ckVal = _ck.isNotEmpty ? _ck : AuthStorage.extractCkFromCookies(_cookies);
     final res = await _dio.post<dynamic>(
-      'https://movie.douban.com/j/subject/$subjectId/remove',
+      'https://movie.douban.com/subject/$subjectId/remove',
       data: {'ck': ckVal},
       options: Options(
         contentType: Headers.formUrlEncodedContentType,
+        followRedirects: false,
         headers: {
           'User-Agent': mobileUserAgent,
           'Cookie': _cookies,
@@ -516,7 +517,18 @@ class DoubanApi {
         validateStatus: (s) => s != null && s < 500,
       ),
     );
-    if (res.statusCode == 200) {
+    final code = res.statusCode ?? 0;
+    if (code == 301 || code == 302 || code == 303) {
+      final location = (res.headers.value('location') ?? '').toLowerCase();
+      if (location.contains('accounts.douban.com') || location.contains('/login')) {
+        throw StateError('登录状态已失效，请重新登录后重试');
+      }
+      if (location.contains('sec.douban.com')) {
+        throw StateError('触发豆瓣安全验证，请稍后重试或重新登录');
+      }
+      return true;
+    }
+    if (code == 200) {
       final data = res.data;
       if (data is Map) {
         final r = data['r'];
@@ -524,9 +536,12 @@ class DoubanApi {
         final msg = data['msg']?.toString().trim() ?? '';
         throw StateError(msg.isNotEmpty ? msg : '取消标记失败，请重新登录后重试');
       }
+      if (data is String && data.contains('accounts.douban.com/passport/login')) {
+        throw StateError('登录状态已失效，请重新登录后重试');
+      }
       return true;
     }
-    throw StateError('取消标记失败（HTTP ${res.statusCode}），请重新登录后重试');
+    throw StateError('取消标记失败（HTTP $code），请重新登录后重试');
   }
 
 
