@@ -284,11 +284,16 @@ class SubjectItem {
             .toList()
         : const <String>[];
 
-    final interestRaw = target['interest'];
-    final interest = interestRaw is Map<String, dynamic> &&
-            (interestRaw['status']?.toString().isNotEmpty ?? false)
-        ? UserInterest.fromJson(interestRaw)
-        : null;
+    final interestRaw = target['interest'] ?? json['interest'];
+    UserInterest? interest;
+    if (interestRaw is Map<String, dynamic> &&
+        (interestRaw['status']?.toString().isNotEmpty ?? false)) {
+      interest = UserInterest.fromJson(interestRaw);
+    } else if (target['done'] == true ||
+        json['done'] == true ||
+        target['has_collected'] == true) {
+      interest = const UserInterest(status: 'done');
+    }
 
     return SubjectItem(
       id: target['id']?.toString() ?? '',
@@ -403,8 +408,14 @@ class CreditItem {
     final roleText = roles is List
         ? roles.map((e) => e.toString()).take(1).join('')
         : (json['role']?.toString() ?? '');
+    var cid = json['id']?.toString() ?? '';
+    if (cid.isEmpty) {
+      final uri = json['uri']?.toString() ?? '';
+      final m = RegExp(r'/(?:celebrity|personage)/(\d+)').firstMatch(uri);
+      if (m != null) cid = m.group(1) ?? '';
+    }
     return CreditItem(
-      id: json['id']?.toString() ?? '',
+      id: cid,
       name: json['name']?.toString() ?? '',
       role: roleText,
       character: json['character']?.toString() ?? '',
@@ -710,6 +721,114 @@ class ModulesBundle {
 
   final List<RankBoard> rankBoards;
   final List<RankBoard> chartBoards;
+}
+
+
+class CelebrityDetail {
+  const CelebrityDetail({
+    required this.id,
+    required this.name,
+    this.latinName = '',
+    this.avatarUrl = '',
+    this.gender = '',
+    this.birthday = '',
+    this.birthplace = '',
+    this.constellation = '',
+    this.professions = const [],
+    this.intro = '',
+    this.fansCount = 0,
+  });
+
+  final String id;
+  final String name;
+  final String latinName;
+  final String avatarUrl;
+  final String gender;
+  final String birthday;
+  final String birthplace;
+  final String constellation;
+  final List<String> professions;
+  final String intro;
+  final int fansCount;
+
+  String get metaSummary {
+    final parts = <String>[];
+    if (professions.isNotEmpty) parts.add(professions.join(' / '));
+    if (birthday.isNotEmpty) parts.add(birthday);
+    if (birthplace.isNotEmpty) parts.add(birthplace);
+    return parts.join(' · ');
+  }
+
+  factory CelebrityDetail.fromJson(Map<String, dynamic> json) {
+    String avatar = json['cover_url']?.toString() ?? '';
+    final av = json['avatar'];
+    if (avatar.isEmpty && av is Map<String, dynamic>) {
+      avatar = av['large']?.toString() ?? av['normal']?.toString() ?? '';
+    } else if (avatar.isEmpty && av is String) {
+      avatar = av;
+    }
+    final pic = json['pic'];
+    if (avatar.isEmpty && pic is Map<String, dynamic>) {
+      avatar = pic['large']?.toString() ?? pic['normal']?.toString() ?? '';
+    }
+
+    String birthday = json['birthday']?.toString() ?? '';
+    String birthplace = json['birthplace']?.toString() ?? '';
+    String gender = json['gender']?.toString() ?? '';
+    String constellation = json['constellation']?.toString() ?? '';
+    final extra = json['extra'];
+    if (extra is Map<String, dynamic>) {
+      final info = extra['info'];
+      if (info is List) {
+        for (final row in info) {
+          if (row is List && row.length >= 2) {
+            final k = row[0]?.toString() ?? '';
+            final v = row[1]?.toString() ?? '';
+            if (k.contains('性别') && gender.isEmpty) gender = v;
+            if (k.contains('出生日期') && birthday.isEmpty) birthday = v;
+            if (k.contains('出生地') && birthplace.isEmpty) birthplace = v;
+            if (k.contains('星座') && constellation.isEmpty) constellation = v;
+          }
+        }
+      }
+    }
+
+    return CelebrityDetail(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? json['title']?.toString() ?? '',
+      latinName: json['latin_name']?.toString() ?? '',
+      avatarUrl: avatar,
+      gender: gender,
+      birthday: birthday,
+      birthplace: birthplace,
+      constellation: constellation,
+      professions: _toStringList(json['professions']),
+      intro: json['intro']?.toString() ?? json['abstract']?.toString() ?? '',
+      fansCount: _toInt(json['fans_count']),
+    );
+  }
+}
+
+class CelebrityWork {
+  const CelebrityWork({
+    required this.subject,
+    this.roles = const [],
+  });
+
+  final SubjectItem subject;
+  final List<String> roles;
+
+  String get rolesLabel => roles.join(' / ');
+
+  factory CelebrityWork.fromJson(Map<String, dynamic> json) {
+    final subMap = json['subject'] is Map<String, dynamic>
+        ? json['subject'] as Map<String, dynamic>
+        : json;
+    return CelebrityWork(
+      subject: SubjectItem.fromJson(subMap),
+      roles: _toStringList(json['roles']),
+    );
+  }
 }
 
 class GithubReleaseInfo {

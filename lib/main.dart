@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'core/scroll_behavior.dart';
 import 'core/theme.dart';
 import 'providers/app_providers.dart';
+import 'providers/user_interests_provider.dart';
 import 'ui/pages/home_shell.dart';
 
 Future<void> main() async {
@@ -36,6 +37,7 @@ class DoubanJiangApp extends ConsumerWidget {
     // Warm up auth & settings notifiers so DoubanApi gets route + cookies
     // before the first tab fires any network call.
     ref.watch(authProvider);
+    ref.watch(userInterestsProvider);
     return MaterialApp(
       title: '豆瓣酱',
       debugShowCheckedModeBanner: false,

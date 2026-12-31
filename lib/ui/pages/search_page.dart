@@ -335,8 +335,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.start,
                                             children: [
-                                              DoubanImage(
-                                                url: item.coverUrl,
+                                              SubjectPosterWithBadge(
+                                                item: item,
                                                 width: 68,
                                                 height: 98,
                                                 borderRadius: 6,

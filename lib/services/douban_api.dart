@@ -474,6 +474,73 @@ class DoubanApi {
     return res.statusCode == 200;
   }
 
+
+  Future<CelebrityDetail> fetchCelebrityDetail(String id) async {
+    for (final path in ['/celebrity/$id', '/personage/$id']) {
+      try {
+        final res = await _dio.get<Map<String, dynamic>>(
+          path,
+          options: _options(referer: 'https://m.douban.com/movie/celebrity/$id/'),
+        );
+        if (res.data != null && (res.data!['name'] != null || res.data!['title'] != null)) {
+          return CelebrityDetail.fromJson(res.data!);
+        }
+      } on DioException catch (e) {
+        final code = e.response?.statusCode ?? 0;
+        if (code != 301 && code != 302 && code != 404) rethrow;
+      }
+    }
+    throw StateError('无法获取影人详情');
+  }
+
+  Future<(List<CelebrityWork>, int)> fetchCelebrityWorks(
+    String id, {
+    int start = 0,
+    int count = 20,
+    String sortBy = 'vote', // 'vote' | 'time'
+    String? fallbackName,
+  }) async {
+    if (id.isNotEmpty) {
+      for (final path in ['/celebrity/$id/works', '/personage/$id/works']) {
+        try {
+          final res = await _dio.get<Map<String, dynamic>>(
+            path,
+            queryParameters: {
+              'start': start,
+              'count': count,
+              'sortby': sortBy,
+            },
+            options: _options(referer: 'https://m.douban.com/movie/celebrity/$id/'),
+          );
+          final data = res.data ?? const <String, dynamic>{};
+          final raw = (data['works'] as List?) ??
+              (data['items'] as List?) ??
+              const [];
+          final total = (data['total'] as num?)?.toInt() ?? raw.length;
+          final works = raw
+              .whereType<Map<String, dynamic>>()
+              .map(CelebrityWork.fromJson)
+              .where((w) => w.subject.id.isNotEmpty)
+              .toList();
+          if (works.isNotEmpty || total == 0) {
+            return (works, total);
+          }
+        } on DioException catch (e) {
+          final code = e.response?.statusCode ?? 0;
+          if (code != 301 && code != 302 && code != 404) rethrow;
+        }
+      }
+    }
+
+    // Fallback: search by celebrity name so tapping any cast member still shows films.
+    final name = fallbackName?.trim() ?? '';
+    if (name.isNotEmpty) {
+      final (items, total) = await searchSubjects(name, start: start, count: count);
+      return (items.map((s) => CelebrityWork(subject: s)).toList(), total);
+    }
+    return (const <CelebrityWork>[], 0);
+  }
+
   Future<GithubReleaseInfo?> checkLatestGithubRelease() async {
     final res = await _dio.get<Map<String, dynamic>>(
       'https://api.github.com/repos/celestial520/doubanjiang/releases/latest',

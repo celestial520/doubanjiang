@@ -301,3 +301,47 @@ class _QuickInterestActionsState extends ConsumerState<QuickInterestActions> {
     );
   }
 }
+
+/// Poster thumbnail with reactive top-right 「已看 / 想看 / 在看」 corner badge,
+/// used on list rows in SearchPage and CollectionDetailPage (e.g. Top 250).
+class SubjectPosterWithBadge extends ConsumerWidget {
+  const SubjectPosterWithBadge({
+    super.key,
+    required this.item,
+    required this.width,
+    required this.height,
+    this.borderRadius = 6,
+  });
+
+  final SubjectItem item;
+  final double width;
+  final double height;
+  final double borderRadius;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final interests = ref.watch(userInterestsProvider);
+    final effective = resolveEffectiveInterest(item, interests);
+    return SizedBox(
+      width: width,
+      height: height,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          DoubanImage(
+            url: item.coverUrl,
+            width: width,
+            height: height,
+            borderRadius: borderRadius,
+          ),
+          if (effective != null)
+            Positioned(
+              right: 4,
+              top: 4,
+              child: SubjectStatusBadge(interest: effective),
+            ),
+        ],
+      ),
+    );
+  }
+}

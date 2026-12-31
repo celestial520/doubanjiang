@@ -150,7 +150,15 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
               ? ErrorRetryView(message: _error!, onRetry: () => _load(reset: true))
               : RefreshIndicator(
                   color: DoubanColors.green,
-                  onRefresh: () => _load(reset: true),
+                  onRefresh: () async {
+                    final user = ref.read(authProvider);
+                    if (user != null) {
+                      ref
+                          .read(userInterestsProvider.notifier)
+                          .ensureSynced(user.uid);
+                    }
+                    await _load(reset: true);
+                  },
                   child: _gridMode
                       ? GridView.builder(
                           controller: _scrollCtrl,
@@ -233,8 +241,8 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
                                             ),
                                           ),
                                         ),
-                                      DoubanImage(
-                                        url: item.coverUrl,
+                                      SubjectPosterWithBadge(
+                                        item: item,
                                         width: 74,
                                         height: 106,
                                         borderRadius: 6,

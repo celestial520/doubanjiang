@@ -14,6 +14,7 @@ import '../../widgets/douban_widgets.dart';
 import '../../widgets/subject_quick_actions.dart';
 import 'login_webview_page.dart';
 import 'review_detail_page.dart';
+import 'celebrity_detail_page.dart';
 import 'trailer_player_page.dart';
 
 class SubjectDetailPage extends ConsumerStatefulWidget {
@@ -552,36 +553,47 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                       separatorBuilder: (_, __) => const SizedBox(width: 10),
                       itemBuilder: (_, idx) {
                         final c = _credits[idx];
-                        return SizedBox(
-                          width: 78,
-                          child: Column(
-                            children: [
-                              DoubanImage(
-                                url: c.avatarUrl,
-                                width: 78,
-                                height: 102,
-                                borderRadius: 8,
+                        return PressScale(
+                          style: AppPress.card,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => Navigator.of(context).push(
+                              ParallaxPageRoute(
+                                builder: (_) => CelebrityDetailPage(credit: c),
                               ),
-                              const SizedBox(height: 5),
-                              Text(
-                                c.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                            ),
+                            child: SizedBox(
+                              width: 78,
+                              child: Column(
+                                children: [
+                                  DoubanImage(
+                                    url: c.avatarUrl,
+                                    width: 78,
+                                    height: 102,
+                                    borderRadius: 8,
+                                  ),
+                                  const SizedBox(height: 5),
+                                  Text(
+                                    c.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    c.role,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: Colors.grey.shade500,
+                                    ),
+                                  ),
+                                ],
                               ),
-                              Text(
-                                c.role,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  color: Colors.grey.shade500,
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
                         );
                       },
