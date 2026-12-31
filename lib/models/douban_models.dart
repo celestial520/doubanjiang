@@ -485,6 +485,7 @@ class ShortComment {
     this.userAvatar = '',
     this.ratingValue = 0,
     this.voteCount = 0,
+    this.isVoted = false,
     required this.comment,
     this.createTime = '',
     this.status = '',
@@ -495,9 +496,27 @@ class ShortComment {
   final String userAvatar;
   final int ratingValue;
   final int voteCount;
+  final bool isVoted;
   final String comment;
   final String createTime;
   final String status;
+
+  ShortComment copyWith({
+    int? voteCount,
+    bool? isVoted,
+  }) {
+    return ShortComment(
+      id: id,
+      userName: userName,
+      userAvatar: userAvatar,
+      ratingValue: ratingValue,
+      voteCount: voteCount ?? this.voteCount,
+      isVoted: isVoted ?? this.isVoted,
+      comment: comment,
+      createTime: createTime,
+      status: status,
+    );
+  }
 
   factory ShortComment.fromJson(Map<String, dynamic> json) {
     final user = json['user'] is Map<String, dynamic>
@@ -513,6 +532,7 @@ class ShortComment {
       userAvatar: user['avatar']?.toString() ?? '',
       ratingValue: ratingVal,
       voteCount: _toInt(json['vote_count']),
+      isVoted: json['is_voted'] == true || json['voted'] == true,
       comment: json['comment']?.toString() ?? '',
       createTime: json['create_time']?.toString() ?? '',
       status: json['status']?.toString() ?? '',

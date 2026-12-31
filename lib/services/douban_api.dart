@@ -562,6 +562,81 @@ class DoubanApi {
   }
 
 
+  Future<({int voteCount, bool isVoted})> voteShortComment({
+    required String subjectId,
+    required String commentId,
+    required int currentVoteCount,
+    bool currentlyVoted = false,
+  }) async {
+    if (_cookies.isEmpty) {
+      throw StateError('请先登录豆瓣账号');
+    }
+    if (commentId.trim().isEmpty) {
+      throw StateError('无效的评论 ID');
+    }
+    final ckVal = _ck.isNotEmpty ? _ck : AuthStorage.extractCkFromCookies(_cookies);
+    final res = await _dio.post<dynamic>(
+      'https://movie.douban.com/j/comment/vote',
+      data: {'id': commentId, 'ck': ckVal},
+      options: Options(
+        contentType: Headers.formUrlEncodedContentType,
+        followRedirects: false,
+        headers: {
+          'User-Agent': mobileUserAgent,
+          'Cookie': _cookies,
+          'Origin': 'https://movie.douban.com',
+          'Referer': 'https://movie.douban.com/subject/$subjectId/comments',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        validateStatus: (s) => s != null && s < 500,
+      ),
+    );
+    final code = res.statusCode ?? 0;
+    if (code == 301 || code == 302 || code == 303) {
+      final location = (res.headers.value('location') ?? '').toLowerCase();
+      if (location.contains('accounts.douban.com') || location.contains('/login')) {
+        throw StateError('登录状态已失效，请重新登录后重试');
+      }
+      if (location.contains('sec.douban.com')) {
+        throw StateError('触发豆瓣安全验证，请稍后重试');
+      }
+    }
+    if (code == 200) {
+      final data = res.data;
+      if (data is Map) {
+        final r = data['r'];
+        if (r != null && r != 0 && r != false) {
+          final msg = data['msg']?.toString().trim() ?? '';
+          throw StateError(msg.isNotEmpty ? msg : '点赞失败，请稍后重试');
+        }
+        final rawCount = data['count'] ?? data['value'] ?? data['vote_count'];
+        final parsedCount = rawCount is num
+            ? rawCount.toInt()
+            : int.tryParse(rawCount?.toString() ?? '');
+        final bool? explicitVoted = data['is_voted'] is bool
+            ? data['is_voted'] as bool
+            : (data['voted'] is bool ? data['voted'] as bool : null);
+        final nextVoted = explicitVoted ??
+            (parsedCount != null
+                ? (parsedCount > currentVoteCount
+                    ? true
+                    : (parsedCount < currentVoteCount ? false : !currentlyVoted))
+                : !currentlyVoted);
+        final nextCount = parsedCount ??
+            (nextVoted
+                ? currentVoteCount + 1
+                : (currentVoteCount > 0 ? currentVoteCount - 1 : 0));
+        return (voteCount: nextCount, isVoted: nextVoted);
+      }
+      final fallbackVoted = !currentlyVoted;
+      final fallbackCount = fallbackVoted
+          ? currentVoteCount + 1
+          : (currentVoteCount > 0 ? currentVoteCount - 1 : 0);
+      return (voteCount: fallbackCount, isVoted: fallbackVoted);
+    }
+    throw StateError('点赞失败（HTTP $code），请重新登录后重试');
+  }
+
   Future<CelebrityDetail> fetchCelebrityDetail(String id) async {
     for (final path in ['/celebrity/$id', '/personage/$id']) {
       try {

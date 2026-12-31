@@ -43,6 +43,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
   String _commentOrder = 'hot';
   bool _commentsLoading = false;
   int _commentOrderReqId = 0;
+  final Set<String> _votingCommentIds = {};
   List<ReviewItem> _reviews = const [];
   int _reviewsTotal = 0;
   List<SubjectItem> _recommendations = const [];
@@ -206,6 +207,49 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
             duration: Duration(milliseconds: 1600),
           ),
         );
+    }
+  }
+
+  Future<void> _voteComment(ShortComment comment) async {
+    if (comment.id.isEmpty || _votingCommentIds.contains(comment.id)) return;
+    if (!await _ensureLoggedIn()) return;
+    final item = _item;
+    if (item == null || !mounted) return;
+    setState(() => _votingCommentIds.add(comment.id));
+    try {
+      final result = await ref.read(doubanApiProvider).voteShortComment(
+            subjectId: item.id,
+            commentId: comment.id,
+            currentVoteCount: comment.voteCount,
+            currentlyVoted: comment.isVoted,
+          );
+      ref.read(pageCacheProvider).invalidateSubjectDetail(item.id);
+      if (!mounted) return;
+      setState(() {
+        _comments = _comments
+            .map(
+              (c) => c.id == comment.id
+                  ? c.copyWith(
+                      voteCount: result.voteCount,
+                      isVoted: result.isVoted,
+                    )
+                  : c,
+            )
+            .toList();
+      });
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e is StateError ? e.message : '点赞失败，请重试';
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            duration: const Duration(milliseconds: 1600),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _votingCommentIds.remove(comment.id));
     }
   }
 
@@ -871,7 +915,11 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                           children: [
                             for (final e in _comments.asMap().entries) ...[
                               if (e.key > 0) const Divider(height: 20),
-                              _CommentTile(comment: e.value),
+                              _CommentTile(
+                                comment: e.value,
+                                voting: _votingCommentIds.contains(e.value.id),
+                                onVote: () => _voteComment(e.value),
+                              ),
                             ],
                           ],
                         ),
@@ -1293,13 +1341,21 @@ class _OrderToggle extends StatelessWidget {
 }
 
 class _CommentTile extends StatelessWidget {
-  const _CommentTile({required this.comment});
+  const _CommentTile({
+    required this.comment,
+    this.onVote,
+    this.voting = false,
+  });
 
   final ShortComment comment;
+  final VoidCallback? onVote;
+  final bool voting;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final voted = comment.isVoted;
+    final activeColor = voted ? DoubanColors.green : Colors.grey.shade500;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1345,11 +1401,49 @@ class _CommentTile extends StatelessWidget {
                 ],
               ),
             ),
-            Icon(Icons.thumb_up_outlined, size: 14, color: Colors.grey.shade500),
-            const SizedBox(width: 4),
-            Text(
-              formatCount(comment.voteCount),
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+            Material(
+              color: voted
+                  ? DoubanColors.green.withValues(alpha: isDark ? 0.22 : 0.12)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(999),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: voting ? null : onVote,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (voting)
+                        SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.8,
+                            color: activeColor,
+                          ),
+                        )
+                      else
+                        Icon(
+                          voted
+                              ? Icons.thumb_up_rounded
+                              : Icons.thumb_up_outlined,
+                          size: 14,
+                          color: activeColor,
+                        ),
+                      const SizedBox(width: 4),
+                      Text(
+                        formatCount(comment.voteCount),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: voted ? FontWeight.w700 : FontWeight.w400,
+                          color: activeColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ],
         ),
@@ -1392,6 +1486,7 @@ class _AllCommentsPageState extends ConsumerState<_AllCommentsPage> {
   bool _loadingMore = false;
   bool _hasMore = true;
   String? _error;
+  final Set<String> _votingIds = {};
 
   @override
   void initState() {
@@ -1454,6 +1549,71 @@ class _AllCommentsPageState extends ConsumerState<_AllCommentsPage> {
     }
   }
 
+  Future<void> _vote(ShortComment comment) async {
+    if (comment.id.isEmpty || _votingIds.contains(comment.id)) return;
+    if (ref.read(authProvider) == null) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('需要登录豆瓣账号'),
+          content: const Text('登录后即可为喜欢的短评点赞。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              style: FilledButton.styleFrom(backgroundColor: DoubanColors.green),
+              child: const Text('去登录'),
+            ),
+          ],
+        ),
+      );
+      if (go == true && mounted) {
+        await Navigator.of(context).push(
+          ParallaxPageRoute(builder: (_) => const LoginWebViewPage()),
+        );
+      }
+      if (!mounted || ref.read(authProvider) == null) return;
+    }
+    setState(() => _votingIds.add(comment.id));
+    try {
+      final result = await ref.read(doubanApiProvider).voteShortComment(
+            subjectId: widget.subjectId,
+            commentId: comment.id,
+            currentVoteCount: comment.voteCount,
+            currentlyVoted: comment.isVoted,
+          );
+      ref.read(pageCacheProvider).invalidateSubjectDetail(widget.subjectId);
+      if (!mounted) return;
+      setState(() {
+        for (var idx = 0; idx < _items.length; idx++) {
+          if (_items[idx].id == comment.id) {
+            _items[idx] = _items[idx].copyWith(
+              voteCount: result.voteCount,
+              isVoted: result.isVoted,
+            );
+            break;
+          }
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e is StateError ? e.message : '点赞失败，请重试';
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            duration: const Duration(milliseconds: 1600),
+          ),
+        );
+    } finally {
+      if (mounted) setState(() => _votingIds.remove(comment.id));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -1496,7 +1656,11 @@ class _AllCommentsPageState extends ConsumerState<_AllCommentsPage> {
                     ),
                   );
                 }
-                return _CommentTile(comment: _items[i]);
+                return _CommentTile(
+                  comment: _items[i],
+                  voting: _votingIds.contains(_items[i].id),
+                  onVote: () => _vote(_items[i]),
+                );
               },
             ),
     );
