@@ -7,10 +7,14 @@ import '../../core/theme.dart';
 import '../../core/ui_motion.dart';
 import '../../models/douban_models.dart';
 import '../../providers/app_providers.dart';
+import '../../providers/user_interests_provider.dart';
 import '../../services/douban_api.dart';
+import '../../services/page_cache_service.dart';
 import '../../widgets/douban_widgets.dart';
+import '../../widgets/subject_quick_actions.dart';
 import 'login_webview_page.dart';
 import 'review_detail_page.dart';
+import 'trailer_player_page.dart';
 
 class SubjectDetailPage extends ConsumerStatefulWidget {
   const SubjectDetailPage({
@@ -48,54 +52,116 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
   @override
   void initState() {
     super.initState();
-    _item = widget.initialItem;
-    _loadAll();
+    final cached = ref.read(pageCacheProvider).getSubjectDetail(widget.subjectId);
+    if (cached != null) {
+      _item = cached.item;
+      _rating = cached.rating;
+      _credits = cached.credits;
+      _photos = cached.photos;
+      _trailers = cached.trailers;
+      _comments = cached.comments;
+      _commentsTotal = cached.commentsTotal;
+      _reviews = cached.reviews;
+      _reviewsTotal = cached.reviewsTotal;
+      _recommendations = cached.recommendations;
+      _loading = false;
+    } else {
+      _item = widget.initialItem;
+    }
+    _loadAll(silent: cached != null);
   }
 
-  Future<void> _loadAll() async {
+  Future<void> _loadAll({bool silent = false}) async {
     final api = ref.read(doubanApiProvider);
-    setState(() {
-      _loading = _item == null;
-      _error = null;
-    });
+    final cache = ref.read(pageCacheProvider);
+    final interestsNotifier = ref.read(userInterestsProvider.notifier);
+
+    if (!silent) {
+      setState(() {
+        _loading = _item == null;
+        _error = null;
+      });
+    }
+
     try {
       final detail = await api.fetchSubjectDetail(widget.subjectType, widget.subjectId);
       final type = detail.effectiveType;
-      if (mounted) setState(() => _item = detail);
+      interestsNotifier.recordFromSubjects([detail]);
+      if (mounted) {
+        setState(() {
+          _item = detail;
+          _loading = false;
+        });
+      }
 
-      final futures = await Future.wait([
-        api.fetchSubjectRating(type, widget.subjectId).catchError((_) => const RatingDetail()),
-        api.fetchSubjectCredits(type, widget.subjectId).catchError((_) => <CreditItem>[]),
-        api.fetchSubjectPhotos(type, widget.subjectId, count: 10).catchError((_) => <PhotoItem>[]),
-        api.fetchSubjectTrailers(type, widget.subjectId).catchError((_) => <TrailerItem>[]),
-        api.fetchSubjectInterests(type, widget.subjectId, count: 6, orderBy: _commentOrder)
-            .catchError((_) => (<ShortComment>[], 0)),
-        api.fetchSubjectReviews(type, widget.subjectId, count: 4)
-            .catchError((_) => (<ReviewItem>[], 0)),
-        api.fetchRecommendations(type, widget.subjectId, count: 10)
-            .catchError((_) => <SubjectItem>[]),
+      // Fire all secondary sections in parallel and render progressively as each completes.
+      await Future.wait([
+        api.fetchSubjectRating(type, widget.subjectId).then((v) {
+          if (mounted) setState(() => _rating = v);
+        }).catchError((_) {}),
+        api.fetchSubjectCredits(type, widget.subjectId).then((v) {
+          if (mounted) setState(() => _credits = v);
+        }).catchError((_) {}),
+        api.fetchSubjectPhotos(type, widget.subjectId, count: 10).then((v) {
+          if (mounted) setState(() => _photos = v);
+        }).catchError((_) {}),
+        api.fetchSubjectTrailers(type, widget.subjectId).then((v) {
+          if (mounted) setState(() => _trailers = v);
+        }).catchError((_) {}),
+        api
+            .fetchSubjectInterests(
+              type,
+              widget.subjectId,
+              count: 6,
+              orderBy: _commentOrder,
+            )
+            .then((v) {
+          if (mounted) {
+            setState(() {
+              _comments = v.$1;
+              _commentsTotal = v.$2;
+            });
+          }
+        }).catchError((_) {}),
+        api.fetchSubjectReviews(type, widget.subjectId, count: 4).then((v) {
+          if (mounted) {
+            setState(() {
+              _reviews = v.$1;
+              _reviewsTotal = v.$2;
+            });
+          }
+        }).catchError((_) {}),
+        api.fetchRecommendations(type, widget.subjectId, count: 10).then((v) {
+          interestsNotifier.recordFromSubjects(v);
+          if (mounted) setState(() => _recommendations = v);
+        }).catchError((_) {}),
       ]);
-      if (!mounted) return;
-      final cRes = futures[4] as (List<ShortComment>, int);
-      final rRes = futures[5] as (List<ReviewItem>, int);
-      setState(() {
-        _rating = futures[0] as RatingDetail;
-        _credits = futures[1] as List<CreditItem>;
-        _photos = futures[2] as List<PhotoItem>;
-        _trailers = futures[3] as List<TrailerItem>;
-        _comments = cRes.$1;
-        _commentsTotal = cRes.$2;
-        _reviews = rRes.$1;
-        _reviewsTotal = rRes.$2;
-        _recommendations = futures[6] as List<SubjectItem>;
-        _loading = false;
-      });
+
+      if (!mounted || _item == null) return;
+      cache.putSubjectDetail(
+        widget.subjectId,
+        SubjectDetailCacheEntry(
+          item: _item!,
+          savedAt: DateTime.now(),
+          rating: _rating,
+          credits: _credits,
+          photos: _photos,
+          trailers: _trailers,
+          comments: _comments,
+          commentsTotal: _commentsTotal,
+          reviews: _reviews,
+          reviewsTotal: _reviewsTotal,
+          recommendations: _recommendations,
+        ),
+      );
     } catch (_) {
       if (!mounted) return;
-      setState(() {
-        _error = '加载影片详情失败，请重试';
-        _loading = false;
-      });
+      if (_item == null) {
+        setState(() {
+          _error = '加载影片详情失败，请重试';
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -148,7 +214,11 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
 
     final item = _item;
     if (item == null) return;
-    final api = ref.read(doubanApiProvider);
+    final interestsNotifier = ref.read(userInterestsProvider.notifier);
+    final currentInterest = resolveEffectiveInterest(
+      item,
+      ref.read(userInterestsProvider),
+    );
     final updated = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -156,20 +226,21 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
       builder: (_) => RatingDialogSheet(
         subjectTitle: item.title,
         initialStatus: targetStatus,
-        initialInterest: item.userInterest,
+        initialInterest: currentInterest,
         onSubmit: ({
           required status,
           required rating,
           required comment,
           required tags,
         }) async {
-          await api.submitInterest(
+          await interestsNotifier.submitInterest(
             subjectId: item.id,
             status: status,
             rating: rating,
             comment: comment,
             tags: tags,
           );
+          ref.read(pageCacheProvider).invalidateSubjectDetail(item.id);
           if (mounted) {
             setState(() {
               _item = item.copyWith(
@@ -190,7 +261,8 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
           }
         },
         onRemove: () async {
-          await api.removeInterest(item.id);
+          await interestsNotifier.removeInterest(item.id);
+          ref.read(pageCacheProvider).invalidateSubjectDetail(item.id);
           if (mounted) {
             setState(() => _item = item.copyWith(clearInterest: true));
             ScaffoldMessenger.of(context).showSnackBar(
@@ -200,7 +272,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
         },
       ),
     );
-    if (updated == true) _loadAll();
+    if (updated == true) _loadAll(silent: true);
   }
 
   void _openAllComments() {
@@ -250,7 +322,11 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
         body: ErrorRetryView(message: _error!, onRetry: _loadAll),
       );
     }
-    final s = item!;
+    final interestsMap = ref.watch(userInterestsProvider);
+    final effectiveInterest = resolveEffectiveInterest(item!, interestsMap);
+    final s = effectiveInterest != null
+        ? item.copyWith(userInterest: effectiveInterest)
+        : item;
 
     return Scaffold(
       backgroundColor: isDark ? DoubanColors.darkBg : DoubanColors.lightBg,
@@ -526,51 +602,108 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       scrollDirection: Axis.horizontal,
                       children: [
-                        ..._trailers.take(2).map(
-                              (tr) => Padding(
-                                padding: const EdgeInsets.only(right: 10),
-                                child: PressScale(
-                                  style: AppPress.card,
-                                  child: GestureDetector(
-                                    onTap: () {
-                                      if (tr.videoUrl.isNotEmpty) {
-                                        launchUrl(
-                                          Uri.parse(tr.videoUrl),
-                                          mode: LaunchMode.externalApplication,
-                                        );
-                                      }
-                                    },
-                                    child: Stack(
-                                      alignment: Alignment.center,
-                                      children: [
-                                        DoubanImage(
-                                          url: tr.coverUrl,
-                                          width: 190,
-                                          height: 118,
-                                          borderRadius: 8,
-                                        ),
-                                        Container(
-                                          width: 42,
-                                          height: 42,
-                                          decoration: BoxDecoration(
-                                            color: Colors.black54,
-                                            shape: BoxShape.circle,
-                                            border: Border.all(
-                                              color: Colors.white70,
-                                              width: 1.5,
+                        ..._trailers.take(4).toList().asMap().entries.map(
+                              (entry) {
+                                final idx = entry.key;
+                                final tr = entry.value;
+                                return Padding(
+                                  padding: const EdgeInsets.only(right: 10),
+                                  child: PressScale(
+                                    style: AppPress.card,
+                                    child: GestureDetector(
+                                      onTap: () {
+                                        if (tr.videoUrl.isNotEmpty) {
+                                          Navigator.of(context).push(
+                                            ParallaxPageRoute(
+                                              builder: (_) => TrailerPlayerPage(
+                                                trailers: _trailers,
+                                                initialIndex: idx,
+                                                subjectTitle: s.title,
+                                              ),
+                                            ),
+                                          );
+                                        }
+                                      },
+                                      child: Stack(
+                                        alignment: Alignment.center,
+                                        children: [
+                                          DoubanImage(
+                                            url: tr.coverUrl,
+                                            width: 190,
+                                            height: 118,
+                                            borderRadius: 8,
+                                          ),
+                                          Container(
+                                            width: 42,
+                                            height: 42,
+                                            decoration: BoxDecoration(
+                                              color: Colors.black54,
+                                              shape: BoxShape.circle,
+                                              border: Border.all(
+                                                color: Colors.white70,
+                                                width: 1.5,
+                                              ),
+                                            ),
+                                            child: const Icon(
+                                              Icons.play_arrow_rounded,
+                                              color: Colors.white,
+                                              size: 26,
                                             ),
                                           ),
-                                          child: const Icon(
-                                            Icons.play_arrow_rounded,
-                                            color: Colors.white,
-                                            size: 26,
+                                          Positioned(
+                                            left: 6,
+                                            top: 6,
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 5,
+                                                vertical: 1.5,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: Colors.black54,
+                                                borderRadius:
+                                                    BorderRadius.circular(4),
+                                              ),
+                                              child: const Text(
+                                                '预告片',
+                                                style: TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ),
                                           ),
-                                        ),
-                                      ],
+                                          if (tr.runtime.isNotEmpty)
+                                            Positioned(
+                                              right: 6,
+                                              bottom: 6,
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 5,
+                                                  vertical: 1.5,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.black54,
+                                                  borderRadius:
+                                                      BorderRadius.circular(4),
+                                                ),
+                                                child: Text(
+                                                  tr.runtime,
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ),
+                                );
+                              },
                             ),
                         ..._photos.asMap().entries.map(
                               (e) => Padding(

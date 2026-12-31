@@ -1,10 +1,13 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/theme.dart';
 import '../core/ui_motion.dart';
 import '../models/douban_models.dart';
+import '../providers/user_interests_provider.dart';
 import '../services/douban_api.dart';
+import 'subject_quick_actions.dart';
 
 class DoubanImage extends StatelessWidget {
   const DoubanImage({
@@ -44,6 +47,11 @@ class DoubanImage extends StatelessWidget {
       );
     }
 
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+    final int? memW = (width != null && width!.isFinite && width! > 0)
+        ? (width! * dpr).round().clamp(64, 1080)
+        : null;
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),
       child: CachedNetworkImage(
@@ -51,8 +59,9 @@ class DoubanImage extends StatelessWidget {
         httpHeaders: DoubanApi.imageHeaders,
         width: width,
         height: height,
+        memCacheWidth: memW,
         fit: fit,
-        fadeInDuration: const Duration(milliseconds: 220),
+        fadeInDuration: const Duration(milliseconds: 160),
         placeholder: (_, __) => placeholder,
         errorWidget: (_, __, ___) => placeholder,
       ),
@@ -234,7 +243,7 @@ class SectionHeader extends StatelessWidget {
   }
 }
 
-class PosterGridCard extends StatelessWidget {
+class PosterGridCard extends ConsumerWidget {
   const PosterGridCard({
     super.key,
     required this.item,
@@ -249,8 +258,10 @@ class PosterGridCard extends StatelessWidget {
   final String? subtitle;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final interests = ref.watch(userInterestsProvider);
+    final effectiveInterest = resolveEffectiveInterest(item, interests);
     return PressScale(
       style: AppPress.card,
       child: GestureDetector(
@@ -292,6 +303,12 @@ class PosterGridCard extends StatelessWidget {
                           ),
                         ),
                       ),
+                    ),
+                  if (effectiveInterest != null)
+                    Positioned(
+                      right: 5,
+                      top: 5,
+                      child: SubjectStatusBadge(interest: effectiveInterest),
                     ),
                 ],
               ),

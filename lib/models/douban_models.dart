@@ -29,6 +29,14 @@ class UserInterest {
     }
   }
 
+  Map<String, dynamic> toJson() => {
+        'status': status,
+        'rating': {'value': rating},
+        'comment': comment,
+        'tags': tags,
+        'create_time': createTime,
+      };
+
   factory UserInterest.fromJson(Map<String, dynamic> json) {
     final ratingMap = json['rating'];
     int ratingVal = 0;
@@ -65,6 +73,13 @@ class HonorInfo {
   final int rank;
   final String kind;
   final String uri;
+
+  Map<String, dynamic> toJson() => {
+        'title': title,
+        'rank': rank,
+        'kind': kind,
+        'uri': uri,
+      };
 
   factory HonorInfo.fromJson(Map<String, dynamic> json) => HonorInfo(
         title: json['title']?.toString() ?? '',
@@ -151,6 +166,32 @@ class SubjectItem {
     }
     return cardSubtitle;
   }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'type': type,
+        'title': title,
+        'original_title': originalTitle,
+        'pic': {'normal': coverUrl, 'large': largeCoverUrl},
+        'rating': {'value': rating, 'count': ratingCount},
+        'null_rating_reason': nullRatingReason,
+        'card_subtitle': cardSubtitle,
+        'year': year,
+        'pubdate': pubdates,
+        'release_date': releaseDate,
+        'countries': countries,
+        'genres': genres,
+        'durations': durations,
+        'episodes_count': episodesCount,
+        'episodes_info': episodesInfo,
+        'intro': intro,
+        'wish_count': wishCount,
+        'honor_infos': honorInfos.map((h) => h.toJson()).toList(),
+        'tags': tags,
+        'header_bg_color': headerBgColor,
+        if (userInterest != null) 'interest': userInterest!.toJson(),
+        'is_tv': isTv,
+      };
 
   SubjectItem copyWith({UserInterest? userInterest, bool clearInterest = false}) {
     return SubjectItem(
@@ -531,6 +572,36 @@ class RankBoard {
   final String coverUrl;
   final int itemsCount;
   final List<SubjectItem> previewItems;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'subtitle': subtitle,
+        'header_bg_color': headerBgColor,
+        'cover_url': coverUrl,
+        'items_count': itemsCount,
+        'preview_items': previewItems.map((e) => e.toJson()).toList(),
+      };
+
+  factory RankBoard.fromCacheJson(Map<String, dynamic> json) {
+    final raw = json['preview_items'];
+    final previews = raw is List
+        ? raw
+            .whereType<Map<String, dynamic>>()
+            .map(SubjectItem.fromJson)
+            .where((s) => s.title.isNotEmpty)
+            .toList()
+        : const <SubjectItem>[];
+    return RankBoard(
+      id: json['id']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      subtitle: json['subtitle']?.toString() ?? '',
+      headerBgColor: json['header_bg_color']?.toString() ?? '',
+      coverUrl: json['cover_url']?.toString() ?? '',
+      itemsCount: _toInt(json['items_count']),
+      previewItems: previews,
+    );
+  }
 
   factory RankBoard.fromSelectedCollection(Map<String, dynamic> json) {
     final rawItems = json['items'];

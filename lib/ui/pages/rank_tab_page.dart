@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,6 +7,7 @@ import '../../core/page_transitions.dart';
 import '../../core/theme.dart';
 import '../../models/douban_models.dart';
 import '../../providers/app_providers.dart';
+import '../../services/page_cache_service.dart';
 import '../../widgets/douban_widgets.dart';
 import 'collection_detail_page.dart';
 
@@ -27,32 +30,73 @@ class _RankTabPageState extends ConsumerState<RankTabPage> {
   @override
   void initState() {
     super.initState();
+    final cached = ref.read(pageCacheProvider).loadRankHomeSync();
+    if (cached != null) {
+      _movieRanks = cached.movieRanks;
+      _movieCharts = cached.movieCharts;
+      _tvRanks = cached.tvRanks;
+      _tvCharts = cached.tvCharts;
+      _loading = false;
+    }
     _loadData();
   }
 
+  bool get _hasAnyData => _movieRanks.isNotEmpty || _tvRanks.isNotEmpty;
+
   Future<void> _loadData() async {
     final api = ref.read(doubanApiProvider);
-    setState(() {
-      _loading = _movieRanks.isEmpty && _tvRanks.isEmpty;
-      _error = null;
-    });
-    try {
-      final results = await Future.wait([
-        api.fetchMovieModules(),
-        api.fetchTvModules(),
-      ]);
-      if (!mounted) return;
-      final mv = results[0];
-      final tv = results[1];
+    final cache = ref.read(pageCacheProvider);
+    if (!_hasAnyData) {
       setState(() {
-        _movieRanks = mv.rankBoards;
-        _movieCharts = mv.chartBoards;
-        _tvRanks = tv.rankBoards;
-        _tvCharts = tv.chartBoards;
-        _loading = false;
+        _loading = true;
+        _error = null;
       });
-    } catch (_) {
-      if (!mounted) return;
+    } else {
+      _error = null;
+    }
+
+    int failed = 0;
+    final tasks = <Future<void>>[
+      api.fetchMovieModules().then((mv) {
+        if (!mounted) return;
+        setState(() {
+          _movieRanks = mv.rankBoards;
+          _movieCharts = mv.chartBoards;
+          _loading = false;
+          _error = null;
+        });
+      }).catchError((_) {
+        failed++;
+      }),
+      api.fetchTvModules().then((tv) {
+        if (!mounted) return;
+        setState(() {
+          _tvRanks = tv.rankBoards;
+          _tvCharts = tv.chartBoards;
+          _loading = false;
+          _error = null;
+        });
+      }).catchError((_) {
+        failed++;
+      }),
+    ];
+
+    await Future.wait(tasks);
+    if (!mounted) return;
+
+    if (_hasAnyData) {
+      unawaited(
+        cache.saveRankHome(
+          RankHomeSnapshot(
+            movieRanks: _movieRanks,
+            movieCharts: _movieCharts,
+            tvRanks: _tvRanks,
+            tvCharts: _tvCharts,
+          ),
+        ),
+      );
+      if (_loading) setState(() => _loading = false);
+    } else if (failed >= tasks.length) {
       setState(() {
         _error = '加载口碑榜单失败，请重试';
         _loading = false;
@@ -83,7 +127,7 @@ class _RankTabPageState extends ConsumerState<RankTabPage> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : _error != null && _movieRanks.isEmpty && _tvRanks.isEmpty
+          : _error != null && !_hasAnyData
               ? ErrorRetryView(message: _error!, onRetry: _loadData)
               : RefreshIndicator(
                   color: DoubanColors.green,

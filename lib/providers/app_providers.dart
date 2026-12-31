@@ -1,13 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/app_logger.dart';
 import '../models/douban_models.dart';
 import '../services/app_settings.dart';
 import '../services/auth_storage.dart';
 import '../services/douban_api.dart';
+import '../services/page_cache_service.dart';
 import '../services/update_repository.dart';
 import '../services/webdav_service.dart';
+
+/// Pre-warmed in `main()` before `runApp()` so settings, auth cookies, and
+/// home-screen disk caches are available synchronously on frame 1.
+final sharedPreferencesProvider = Provider<SharedPreferences?>((ref) => null);
+
+final pageCacheProvider = Provider<PageCacheService>((ref) {
+  return PageCacheService(ref.watch(sharedPreferencesProvider));
+});
 
 final doubanApiProvider = Provider<DoubanApi>((ref) => DoubanApi());
 
@@ -17,8 +27,13 @@ final updateRepositoryProvider =
 final webDavServiceProvider = Provider<WebDavService>((ref) => WebDavService());
 
 class SettingsNotifier extends StateNotifier<AppSettings> {
-  SettingsNotifier(this._api) : super(const AppSettings()) {
-    _load();
+  SettingsNotifier(this._api, {SharedPreferences? prefs})
+      : super(prefs != null ? AppSettings.loadSync(prefs) : const AppSettings()) {
+    if (prefs != null) {
+      _api.setBaseUrl(state.effectiveDoubanBaseUrl);
+    } else {
+      _load();
+    }
   }
 
   final DoubanApi _api;
@@ -61,7 +76,10 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
 
 final settingsProvider =
     StateNotifierProvider<SettingsNotifier, AppSettings>((ref) {
-  return SettingsNotifier(ref.watch(doubanApiProvider));
+  return SettingsNotifier(
+    ref.watch(doubanApiProvider),
+    prefs: ref.watch(sharedPreferencesProvider),
+  );
 });
 
 final themeModeProvider = Provider<ThemeMode>((ref) {
@@ -69,8 +87,17 @@ final themeModeProvider = Provider<ThemeMode>((ref) {
 });
 
 class AuthNotifier extends StateNotifier<DoubanUser?> {
-  AuthNotifier(this._api) : super(null) {
-    _restore();
+  AuthNotifier(this._api, {SharedPreferences? prefs})
+      : super(prefs != null ? AuthStorage.loadUserSync(prefs) : null) {
+    if (prefs != null) {
+      final user = state;
+      if (user != null) {
+        _api.setAuth(cookies: user.cookies, ck: user.ck);
+        AppLogger.instance.info('Auth', '已同步恢复本地登录账号: uid=${user.uid}');
+      }
+    } else {
+      _restore();
+    }
   }
 
   final DoubanApi _api;
@@ -125,7 +152,10 @@ class AuthNotifier extends StateNotifier<DoubanUser?> {
 }
 
 final authProvider = StateNotifierProvider<AuthNotifier, DoubanUser?>((ref) {
-  return AuthNotifier(ref.watch(doubanApiProvider));
+  return AuthNotifier(
+    ref.watch(doubanApiProvider),
+    prefs: ref.watch(sharedPreferencesProvider),
+  );
 });
 
 class SearchHistoryNotifier extends StateNotifier<List<String>> {

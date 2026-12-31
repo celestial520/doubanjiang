@@ -106,8 +106,7 @@ class AppSettings {
     );
   }
 
-  static Future<AppSettings> load() async {
-    final prefs = await SharedPreferences.getInstance();
+  static AppSettings loadSync(SharedPreferences prefs) {
     final raw = prefs.getString(_kPrefKey);
     if (raw != null && raw.isNotEmpty) {
       try {
@@ -124,6 +123,11 @@ class AppSettings {
       _ => ThemeMode.system,
     };
     return AppSettings(themeMode: legacyTheme);
+  }
+
+  static Future<AppSettings> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    return loadSync(prefs);
   }
 
   Future<void> save() async {

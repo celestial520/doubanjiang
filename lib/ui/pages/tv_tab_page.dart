@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -6,6 +8,8 @@ import '../../core/theme.dart';
 import '../../core/ui_motion.dart';
 import '../../models/douban_models.dart';
 import '../../providers/app_providers.dart';
+import '../../providers/user_interests_provider.dart';
+import '../../services/page_cache_service.dart';
 import '../../widgets/douban_widgets.dart';
 import 'collection_detail_page.dart';
 import 'search_page.dart';
@@ -46,36 +50,95 @@ class _TvTabPageState extends ConsumerState<TvTabPage> {
   @override
   void initState() {
     super.initState();
+    final cached = ref.read(pageCacheProvider).loadTvHomeSync(_activeCatId);
+    if (cached != null) {
+      _tvHot = cached.tvHot;
+      _tvHotTotal = cached.tvHotTotal;
+      _variety = cached.variety;
+      _varietyTotal = cached.varietyTotal;
+      _rankBoards = cached.rankBoards;
+      _chartBoards = cached.chartBoards;
+      _loading = false;
+    }
     _loadData();
   }
 
+  bool get _hasAnyData =>
+      _tvHot.isNotEmpty || _variety.isNotEmpty || _rankBoards.isNotEmpty;
+
   Future<void> _loadData() async {
     final api = ref.read(doubanApiProvider);
-    setState(() {
-      _loading = _tvHot.isEmpty && _variety.isEmpty;
-      _error = null;
-    });
-    try {
-      final results = await Future.wait([
-        api.fetchCollection(_activeCatId, count: 6),
-        api.fetchCollection('tv_variety_show', count: 6),
-        api.fetchTvModules(),
-      ]);
-      if (!mounted) return;
-      final hotRes = results[0] as CollectionPageResult;
-      final varRes = results[1] as CollectionPageResult;
-      final modules = results[2] as ModulesBundle;
+    final cache = ref.read(pageCacheProvider);
+    final interests = ref.read(userInterestsProvider.notifier);
+    final catId = _activeCatId;
+
+    if (!_hasAnyData) {
       setState(() {
-        _tvHot = hotRes.items;
-        _tvHotTotal = hotRes.total;
-        _variety = varRes.items;
-        _varietyTotal = varRes.total;
-        _rankBoards = modules.rankBoards;
-        _chartBoards = modules.chartBoards;
-        _loading = false;
+        _loading = true;
+        _error = null;
       });
-    } catch (_) {
-      if (!mounted) return;
+    } else {
+      _error = null;
+    }
+
+    int failed = 0;
+    final tasks = <Future<void>>[
+      api.fetchCollection(catId, count: 6).then((res) {
+        if (!mounted || _activeCatId != catId) return;
+        interests.recordFromSubjects(res.items);
+        setState(() {
+          _tvHot = res.items;
+          _tvHotTotal = res.total;
+          _loading = false;
+          _error = null;
+        });
+      }).catchError((_) {
+        failed++;
+      }),
+      api.fetchCollection('tv_variety_show', count: 6).then((res) {
+        if (!mounted) return;
+        interests.recordFromSubjects(res.items);
+        setState(() {
+          _variety = res.items;
+          _varietyTotal = res.total;
+          _loading = false;
+          _error = null;
+        });
+      }).catchError((_) {
+        failed++;
+      }),
+      api.fetchTvModules().then((modules) {
+        if (!mounted) return;
+        setState(() {
+          _rankBoards = modules.rankBoards;
+          _chartBoards = modules.chartBoards;
+          _loading = false;
+          _error = null;
+        });
+      }).catchError((_) {
+        failed++;
+      }),
+    ];
+
+    await Future.wait(tasks);
+    if (!mounted) return;
+
+    if (_hasAnyData) {
+      unawaited(
+        cache.saveTvHome(
+          catId,
+          TvHomeSnapshot(
+            tvHot: _tvHot,
+            tvHotTotal: _tvHotTotal,
+            variety: _variety,
+            varietyTotal: _varietyTotal,
+            rankBoards: _rankBoards,
+            chartBoards: _chartBoards,
+          ),
+        ),
+      );
+      if (_loading) setState(() => _loading = false);
+    } else if (failed >= tasks.length) {
       setState(() {
         _error = '加载电视首页失败，请检查网络连接';
         _loading = false;
@@ -85,18 +148,37 @@ class _TvTabPageState extends ConsumerState<TvTabPage> {
 
   Future<void> _switchCategory(String id, String label) async {
     if (id == _activeCatId) return;
+    final cached = ref.read(pageCacheProvider).loadTvHomeSync(id);
     setState(() {
       _activeCatId = id;
       _activeCatLabel = label;
+      if (cached != null && cached.tvHot.isNotEmpty) {
+        _tvHot = cached.tvHot;
+        _tvHotTotal = cached.tvHotTotal;
+      }
       _switchingCat = true;
     });
     try {
       final res = await ref.read(doubanApiProvider).fetchCollection(id, count: 6);
       if (!mounted || _activeCatId != id) return;
+      ref.read(userInterestsProvider.notifier).recordFromSubjects(res.items);
       setState(() {
         _tvHot = res.items;
         _tvHotTotal = res.total;
       });
+      unawaited(
+        ref.read(pageCacheProvider).saveTvHome(
+              id,
+              TvHomeSnapshot(
+                tvHot: _tvHot,
+                tvHotTotal: _tvHotTotal,
+                variety: _variety,
+                varietyTotal: _varietyTotal,
+                rankBoards: _rankBoards,
+                chartBoards: _chartBoards,
+              ),
+            ),
+      );
     } finally {
       if (mounted && _activeCatId == id) {
         setState(() => _switchingCat = false);
@@ -142,7 +224,7 @@ class _TvTabPageState extends ConsumerState<TvTabPage> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : _error != null && _tvHot.isEmpty && _variety.isEmpty
+          : _error != null && !_hasAnyData
               ? ErrorRetryView(message: _error!, onRetry: _loadData)
               : RefreshIndicator(
                   color: DoubanColors.green,

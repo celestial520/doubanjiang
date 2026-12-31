@@ -23,8 +23,7 @@ class AuthStorage {
     return '';
   }
 
-  static Future<DoubanUser?> loadUser() async {
-    final prefs = await SharedPreferences.getInstance();
+  static DoubanUser? loadUserSync(SharedPreferences prefs) {
     final raw = prefs.getString(_kUser);
     if (raw == null || raw.isEmpty) return null;
     try {
@@ -44,6 +43,11 @@ class AuthStorage {
     } catch (_) {
       return null;
     }
+  }
+
+  static Future<DoubanUser?> loadUser() async {
+    final prefs = await SharedPreferences.getInstance();
+    return loadUserSync(prefs);
   }
 
   static Future<void> saveUser(DoubanUser user) async {

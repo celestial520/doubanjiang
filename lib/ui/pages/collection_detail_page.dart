@@ -6,7 +6,9 @@ import '../../core/theme.dart';
 import '../../core/ui_motion.dart';
 import '../../models/douban_models.dart';
 import '../../providers/app_providers.dart';
+import '../../providers/user_interests_provider.dart';
 import '../../widgets/douban_widgets.dart';
+import '../../widgets/subject_quick_actions.dart';
 import 'subject_detail_page.dart';
 
 class CollectionDetailPage extends ConsumerStatefulWidget {
@@ -73,6 +75,7 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
             count: 20,
           );
       if (!mounted) return;
+      ref.read(userInterestsProvider.notifier).recordFromSubjects(res.items);
       setState(() {
         if (reset) _items.clear();
         _items.addAll(res.items);
@@ -299,6 +302,14 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
                                                 ),
                                               ),
                                           ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 14),
+                                        child: QuickInterestActions(
+                                          item: item,
+                                          compact: widget.showRank,
                                         ),
                                       ),
                                     ],

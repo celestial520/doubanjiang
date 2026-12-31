@@ -30,6 +30,11 @@ class DoubanApi {
     'Referer': 'https://movie.douban.com/',
   };
 
+  static const Map<String, String> trailerHeaders = {
+    'User-Agent': mobileUserAgent,
+    'Referer': 'https://movie.douban.com/',
+  };
+
   final Dio _dio;
   String _cookies = '';
   String _ck = '';

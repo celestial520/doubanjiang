@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -6,6 +8,8 @@ import '../../core/theme.dart';
 import '../../core/ui_motion.dart';
 import '../../models/douban_models.dart';
 import '../../providers/app_providers.dart';
+import '../../providers/user_interests_provider.dart';
+import '../../services/page_cache_service.dart';
 import '../../widgets/douban_widgets.dart';
 import 'collection_detail_page.dart';
 import 'search_page.dart';
@@ -36,40 +40,116 @@ class _MovieTabPageState extends ConsumerState<MovieTabPage> {
   @override
   void initState() {
     super.initState();
+    final cached = ref.read(pageCacheProvider).loadMovieHomeSync();
+    if (cached != null) {
+      _applySnapshot(cached);
+      _loading = false;
+    }
     _loadData();
   }
 
+  void _applySnapshot(MovieHomeSnapshot snap) {
+    _showing = snap.showing;
+    _showingTotal = snap.showingTotal;
+    _hot = snap.hot;
+    _hotTotal = snap.hotTotal;
+    _soon = snap.soon;
+    _soonTotal = snap.soonTotal;
+    _rankBoards = snap.rankBoards;
+    _chartBoards = snap.chartBoards;
+  }
+
+  bool get _hasAnyData =>
+      _showing.isNotEmpty ||
+      _hot.isNotEmpty ||
+      _soon.isNotEmpty ||
+      _rankBoards.isNotEmpty;
+
   Future<void> _loadData() async {
     final api = ref.read(doubanApiProvider);
-    setState(() {
-      _loading = _showing.isEmpty && _hot.isEmpty;
-      _error = null;
-    });
-    try {
-      final results = await Future.wait([
-        api.fetchCollection('movie_showing', count: 6),
-        api.fetchCollection('movie_hot_gaia', count: 6),
-        api.fetchCollection('movie_soon', count: 10),
-        api.fetchMovieModules(),
-      ]);
-      if (!mounted) return;
-      final showingRes = results[0] as CollectionPageResult;
-      final hotRes = results[1] as CollectionPageResult;
-      final soonRes = results[2] as CollectionPageResult;
-      final modules = results[3] as ModulesBundle;
+    final cache = ref.read(pageCacheProvider);
+    final interests = ref.read(userInterestsProvider.notifier);
+
+    if (!_hasAnyData) {
       setState(() {
-        _showing = showingRes.items;
-        _showingTotal = showingRes.total;
-        _hot = hotRes.items;
-        _hotTotal = hotRes.total;
-        _soon = soonRes.items;
-        _soonTotal = soonRes.total;
-        _rankBoards = modules.rankBoards;
-        _chartBoards = modules.chartBoards;
-        _loading = false;
+        _loading = true;
+        _error = null;
       });
-    } catch (e) {
-      if (!mounted) return;
+    } else {
+      _error = null;
+    }
+
+    int failed = 0;
+    final tasks = <Future<void>>[
+      api.fetchCollection('movie_showing', count: 6).then((res) {
+        if (!mounted) return;
+        interests.recordFromSubjects(res.items);
+        setState(() {
+          _showing = res.items;
+          _showingTotal = res.total;
+          _loading = false;
+          _error = null;
+        });
+      }).catchError((_) {
+        failed++;
+      }),
+      api.fetchCollection('movie_hot_gaia', count: 6).then((res) {
+        if (!mounted) return;
+        interests.recordFromSubjects(res.items);
+        setState(() {
+          _hot = res.items;
+          _hotTotal = res.total;
+          _loading = false;
+          _error = null;
+        });
+      }).catchError((_) {
+        failed++;
+      }),
+      api.fetchCollection('movie_soon', count: 10).then((res) {
+        if (!mounted) return;
+        interests.recordFromSubjects(res.items);
+        setState(() {
+          _soon = res.items;
+          _soonTotal = res.total;
+          _loading = false;
+          _error = null;
+        });
+      }).catchError((_) {
+        failed++;
+      }),
+      api.fetchMovieModules().then((modules) {
+        if (!mounted) return;
+        setState(() {
+          _rankBoards = modules.rankBoards;
+          _chartBoards = modules.chartBoards;
+          _loading = false;
+          _error = null;
+        });
+      }).catchError((_) {
+        failed++;
+      }),
+    ];
+
+    await Future.wait(tasks);
+    if (!mounted) return;
+
+    if (_hasAnyData) {
+      unawaited(
+        cache.saveMovieHome(
+          MovieHomeSnapshot(
+            showing: _showing,
+            showingTotal: _showingTotal,
+            hot: _hot,
+            hotTotal: _hotTotal,
+            soon: _soon,
+            soonTotal: _soonTotal,
+            rankBoards: _rankBoards,
+            chartBoards: _chartBoards,
+          ),
+        ),
+      );
+      if (_loading) setState(() => _loading = false);
+    } else if (failed >= tasks.length) {
       setState(() {
         _error = '加载电影首页失败，请检查网络连接';
         _loading = false;
@@ -143,7 +223,7 @@ class _MovieTabPageState extends ConsumerState<MovieTabPage> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : _error != null && _showing.isEmpty && _hot.isEmpty
+          : _error != null && !_hasAnyData
               ? ErrorRetryView(message: _error!, onRetry: _loadData)
               : RefreshIndicator(
                   color: DoubanColors.green,

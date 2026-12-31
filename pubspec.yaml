@@ -1,7 +1,7 @@
 name: doubanjiang
 description: "豆瓣酱 - 基于 Flutter + Material Design 3 打造的轻量影视豆瓣第三方客户端（电影/剧集/综艺/口碑榜单/账号评分）"
 publish_to: 'none'
-version: 0.2.2+4
+version: 0.2.3+5
 
 environment:
   sdk: '>=3.6.0 <4.0.0'
@@ -21,6 +21,7 @@ dependencies:
   path: ^1.9.1
   url_launcher: ^6.3.1
   package_info_plus: ^8.1.2
+  video_player: ^2.9.2
 
 dev_dependencies:
   flutter_test:
