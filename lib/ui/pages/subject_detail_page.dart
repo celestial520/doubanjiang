@@ -47,6 +47,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
 
   bool _loading = true;
   bool _expandIntro = false;
+  bool _wishBusy = false;
   String? _error;
 
   @override
@@ -186,34 +187,75 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
     } catch (_) {}
   }
 
-  Future<void> _openRatingSheet(String targetStatus) async {
-    final user = ref.read(authProvider);
-    if (user == null) {
-      final go = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('需要登录豆瓣账号'),
-          content: const Text('登录后即可标记「想看 / 在看 / 看过」、打星评分并发表短评。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              style: FilledButton.styleFrom(backgroundColor: DoubanColors.green),
-              child: const Text('去登录'),
-            ),
-          ],
-        ),
+  Future<bool> _ensureLoggedIn() async {
+    if (ref.read(authProvider) != null) return true;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('需要登录豆瓣账号'),
+        content: const Text('登录后即可标记「想看 / 在看 / 看过」、打星评分并发表短评。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: FilledButton.styleFrom(backgroundColor: DoubanColors.green),
+            child: const Text('去登录'),
+          ),
+        ],
+      ),
+    );
+    if (go == true && mounted) {
+      await Navigator.of(context).push(
+        ParallaxPageRoute(builder: (_) => const LoginWebViewPage()),
       );
-      if (go == true && mounted) {
-        await Navigator.of(context).push(
-          ParallaxPageRoute(builder: (_) => const LoginWebViewPage()),
+      return ref.read(authProvider) != null;
+    }
+    return false;
+  }
+
+  Future<void> _toggleWishDirectly() async {
+    if (_wishBusy) return;
+    if (!await _ensureLoggedIn()) return;
+    final item = _item;
+    if (item == null || !mounted) return;
+    setState(() => _wishBusy = true);
+    try {
+      final interestsNotifier = ref.read(userInterestsProvider.notifier);
+      interestsNotifier.recordFromSubjects([item]);
+      final nowWish = await interestsNotifier.quickToggleWish(item.id);
+      ref.read(pageCacheProvider).invalidateSubjectDetail(item.id);
+      if (mounted) {
+        setState(() {
+          _item = nowWish
+              ? item.copyWith(userInterest: const UserInterest(status: 'wish'))
+              : item.copyWith(clearInterest: true);
+        });
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(nowWish ? '已加入想看' : '已取消想看'),
+              duration: const Duration(milliseconds: 1400),
+            ),
+          );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('操作失败：$e')),
         );
       }
-      return;
+    } finally {
+      if (mounted) setState(() => _wishBusy = false);
     }
+  }
+
+  Future<void> _openRatingSheet(String targetStatus) async {
+    if (!await _ensureLoggedIn()) return;
+    if (!mounted) return;
 
     final item = _item;
     if (item == null) return;
@@ -468,7 +510,9 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
                               ? Icons.favorite_rounded
                               : Icons.favorite_border_rounded,
                           active: s.userInterest?.status == 'wish',
-                          onTap: () => _openRatingSheet('wish'),
+                          loading: _wishBusy,
+                          onTap: _toggleWishDirectly,
+                          onLongPress: () => _openRatingSheet('wish'),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -961,12 +1005,16 @@ class _ActionButton extends StatelessWidget {
     required this.icon,
     required this.active,
     required this.onTap,
+    this.onLongPress,
+    this.loading = false,
   });
 
   final String label;
   final IconData icon;
   final bool active;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
@@ -977,17 +1025,28 @@ class _ActionButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         child: InkWell(
           borderRadius: BorderRadius.circular(10),
-          onTap: onTap,
+          onTap: loading ? null : onTap,
+          onLongPress: loading ? null : onLongPress,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 9),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(
-                  icon,
-                  size: 17,
-                  color: active ? Colors.white : DoubanColors.starGold,
-                ),
+                if (loading)
+                  SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: active ? Colors.white : DoubanColors.starGold,
+                    ),
+                  )
+                else
+                  Icon(
+                    icon,
+                    size: 17,
+                    color: active ? Colors.white : DoubanColors.starGold,
+                  ),
                 const SizedBox(width: 4),
                 Text(
                   label,
