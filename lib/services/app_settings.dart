@@ -31,6 +31,7 @@ class AppSettings {
     this.downloadMirror = DownloadMirror.ghProxyEdgeOneOrg,
     this.doubanApiRoute = DoubanApiRoute.official,
     this.customApiBaseUrl = '',
+    this.collectionGridMode = false,
   });
 
   static const String _kPrefKey = 'douban_app_settings_v1';
@@ -41,6 +42,7 @@ class AppSettings {
   final DownloadMirror downloadMirror;
   final DoubanApiRoute doubanApiRoute;
   final String customApiBaseUrl;
+  final bool collectionGridMode;
 
   String get effectiveDoubanBaseUrl {
     if (doubanApiRoute == DoubanApiRoute.custom) {
@@ -67,6 +69,7 @@ class AppSettings {
     DownloadMirror? downloadMirror,
     DoubanApiRoute? doubanApiRoute,
     String? customApiBaseUrl,
+    bool? collectionGridMode,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -74,6 +77,7 @@ class AppSettings {
       downloadMirror: downloadMirror ?? this.downloadMirror,
       doubanApiRoute: doubanApiRoute ?? this.doubanApiRoute,
       customApiBaseUrl: customApiBaseUrl ?? this.customApiBaseUrl,
+      collectionGridMode: collectionGridMode ?? this.collectionGridMode,
     );
   }
 
@@ -83,6 +87,7 @@ class AppSettings {
     'downloadMirror': downloadMirror.name,
     'doubanApiRoute': doubanApiRoute.name,
     'customApiBaseUrl': customApiBaseUrl.trim(),
+    'collectionGridMode': collectionGridMode,
   };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -103,6 +108,9 @@ class AppSettings {
         json['doubanApiRoute']?.toString(),
       ),
       customApiBaseUrl: json['customApiBaseUrl']?.toString().trim() ?? '',
+      collectionGridMode: json['collectionGridMode'] is bool
+          ? json['collectionGridMode'] as bool
+          : false,
     );
   }
 

@@ -70,6 +70,9 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
         ),
       );
 
+  Future<void> setCollectionGridMode(bool gridMode) =>
+      _persist(state.copyWith(collectionGridMode: gridMode));
+
   Future<void> applyRestoredSettings(AppSettings restored) =>
       _persist(restored);
 }

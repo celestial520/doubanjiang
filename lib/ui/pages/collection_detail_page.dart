@@ -36,7 +36,6 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
   bool _loading = true;
   bool _loadingMore = false;
   bool _hasMore = true;
-  bool _gridMode = false;
   String? _error;
 
   @override
@@ -114,6 +113,9 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final gridMode = ref.watch(
+      settingsProvider.select((s) => s.collectionGridMode),
+    );
     return Scaffold(
       appBar: AppBar(
         title: Column(
@@ -141,10 +143,12 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
           PressScale(
             style: AppPress.icon,
             child: IconButton(
-              tooltip: _gridMode ? '切换列表视图' : '切换海报视图',
-              onPressed: () => setState(() => _gridMode = !_gridMode),
+              tooltip: gridMode ? '切换列表视图' : '切换海报视图',
+              onPressed: () => ref
+                  .read(settingsProvider.notifier)
+                  .setCollectionGridMode(!gridMode),
               icon: Icon(
-                _gridMode ? Icons.view_list_rounded : Icons.grid_view_rounded,
+                gridMode ? Icons.view_list_rounded : Icons.grid_view_rounded,
               ),
             ),
           ),
@@ -165,7 +169,7 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
                     }
                     await _load(reset: true);
                   },
-                  child: _gridMode
+                  child: gridMode
                       ? GridView.builder(
                           controller: _scrollCtrl,
                           padding: const EdgeInsets.all(16),
