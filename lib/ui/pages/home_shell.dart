@@ -33,6 +33,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
 
   final List<Widget?> _mountedPages = List<Widget?>.filled(4, null);
   Timer? _updateCheckTimer;
+  Timer? _prewarmTimer;
 
   Widget _buildTabPage(int index) {
     final Widget page = switch (index) {
@@ -53,6 +54,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _scheduleStartupUpdateCheck();
+        _scheduleTabPrewarm();
       });
     }
   }
@@ -60,8 +62,19 @@ class _HomeShellState extends ConsumerState<HomeShell>
   @override
   void dispose() {
     _updateCheckTimer?.cancel();
+    _prewarmTimer?.cancel();
     _tabAnimCtrl.dispose();
     super.dispose();
+  }
+
+  void _scheduleTabPrewarm() {
+    _prewarmTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (!mounted) return;
+      final api = ref.read(doubanApiProvider);
+      // Quietly prime TV & Rank API memory caches so switching tabs feels instant.
+      unawaited(api.fetchTvModules().then((_) {}).catchError((_) {}));
+      unawaited(api.fetchCollection('tv_hot', count: 6).then((_) {}).catchError((_) {}));
+    });
   }
 
   void _selectTab(int index) {

@@ -7,6 +7,7 @@ import '../../core/ui_motion.dart';
 import '../../models/douban_models.dart';
 import '../../providers/app_providers.dart';
 import '../../providers/user_interests_provider.dart';
+import '../../services/page_cache_service.dart';
 import '../../widgets/douban_widgets.dart';
 import '../../widgets/subject_quick_actions.dart';
 import 'subject_detail_page.dart';
@@ -42,7 +43,16 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
-    _load(reset: true);
+    final cached = ref.read(pageCacheProvider).getCollection(widget.collectionId);
+    if (cached != null && cached.items.isNotEmpty) {
+      _items.addAll(cached.items);
+      _total = cached.total;
+      _hasMore = _items.length < _total;
+      _loading = false;
+      _load(reset: true, silent: true);
+    } else {
+      _load(reset: true);
+    }
   }
 
   @override
@@ -60,15 +70,21 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
     }
   }
 
-  Future<void> _load({required bool reset}) async {
+  Future<void> _load({
+    required bool reset,
+    bool silent = false,
+    bool forceRefresh = false,
+  }) async {
     final reqId = reset ? ++_loadReqId : _loadReqId;
     if (reset) {
-      setState(() {
-        _loading = true;
-        _loadingMore = false;
-        _hasMore = true;
-        _error = null;
-      });
+      if (!silent) {
+        setState(() {
+          _loading = _items.isEmpty;
+          _loadingMore = false;
+          _hasMore = true;
+          _error = null;
+        });
+      }
     } else {
       setState(() => _loadingMore = true);
     }
@@ -77,6 +93,7 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
             widget.collectionId,
             start: reset ? 0 : _items.length,
             count: 20,
+            forceRefresh: forceRefresh,
           );
       if (!mounted || reqId != _loadReqId) return;
       ref.read(userInterestsProvider.notifier).recordFromSubjects(res.items);
@@ -87,11 +104,24 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
         _hasMore = res.items.isNotEmpty && _items.length < res.total;
         _loading = false;
         _loadingMore = false;
+        _error = null;
       });
+      if (_items.isNotEmpty) {
+        ref.read(pageCacheProvider).putCollection(
+              widget.collectionId,
+              CollectionCacheEntry(
+                items: List<SubjectItem>.unmodifiable(_items.take(40)),
+                total: _total,
+                savedAt: DateTime.now(),
+              ),
+            );
+      }
     } catch (_) {
       if (!mounted || reqId != _loadReqId) return;
       setState(() {
-        _error = '加载列表失败，请重试';
+        if (_items.isEmpty) {
+          _error = '加载列表失败，请重试';
+        }
         _loading = false;
         _loadingMore = false;
       });
@@ -167,7 +197,7 @@ class _CollectionDetailPageState extends ConsumerState<CollectionDetailPage> {
                           .read(userInterestsProvider.notifier)
                           .ensureSynced(user.uid);
                     }
-                    await _load(reset: true);
+                    await _load(reset: true, forceRefresh: true);
                   },
                   child: gridMode
                       ? GridView.builder(

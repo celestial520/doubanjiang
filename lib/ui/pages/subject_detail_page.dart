@@ -87,22 +87,10 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
       });
     }
 
-    try {
-      final detail = await api.fetchSubjectDetail(widget.subjectType, widget.subjectId);
-      if (detail.id.isEmpty) {
-        throw StateError('影片详情返回为空');
-      }
-      final type = detail.effectiveType;
-      interestsNotifier.recordFromSubjects([detail]);
-      if (mounted) {
-        setState(() {
-          _item = detail;
-          _loading = false;
-        });
-      }
+    final initialType = widget.subjectType == 'tv' ? 'tv' : 'movie';
 
-      // Fire all secondary sections in parallel and render progressively as each completes.
-      await Future.wait([
+    Future<void> loadSecondary(String type) {
+      return Future.wait([
         api.fetchSubjectRating(type, widget.subjectId).then((v) {
           if (mounted) setState(() => _rating = v);
         }).catchError((_) {}),
@@ -143,6 +131,33 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
           if (mounted) setState(() => _recommendations = v);
         }).catchError((_) {}),
       ]);
+    }
+
+    try {
+      // Launch detail AND all secondary sections concurrently on frame 1 so the
+      // page renders in 1 RTT instead of a 2-stage waterfall.
+      final detailFuture =
+          api.fetchSubjectDetail(initialType, widget.subjectId);
+      final secondaryFuture = loadSecondary(initialType);
+
+      final detail = await detailFuture;
+      if (detail.id.isEmpty) {
+        throw StateError('影片详情返回为空');
+      }
+      final resolvedType = detail.effectiveType;
+      interestsNotifier.recordFromSubjects([detail]);
+      if (mounted) {
+        setState(() {
+          _item = detail;
+          _loading = false;
+        });
+      }
+
+      if (resolvedType != initialType) {
+        await loadSecondary(resolvedType);
+      } else {
+        await secondaryFuture;
+      }
 
       if (!mounted || _item == null) return;
       cache.putSubjectDetail(
@@ -222,6 +237,7 @@ class _SubjectDetailPageState extends ConsumerState<SubjectDetailPage> {
             commentId: comment.id,
             currentVoteCount: comment.voteCount,
             currentlyVoted: comment.isVoted,
+            subjectType: item.effectiveType,
           );
       ref.read(pageCacheProvider).invalidateSubjectDetail(item.id);
       if (!mounted) return;
@@ -1584,6 +1600,7 @@ class _AllCommentsPageState extends ConsumerState<_AllCommentsPage> {
             commentId: comment.id,
             currentVoteCount: comment.voteCount,
             currentlyVoted: comment.isVoted,
+            subjectType: widget.subjectType,
           );
       ref.read(pageCacheProvider).invalidateSubjectDetail(widget.subjectId);
       if (!mounted) return;

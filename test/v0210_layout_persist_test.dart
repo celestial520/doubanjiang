@@ -14,6 +14,7 @@ class _CollectionFakeApi extends DoubanApi {
     String collectionId, {
     int start = 0,
     int count = 20,
+    bool forceRefresh = false,
   }) async {
     return const CollectionPageResult(
       total: 1,

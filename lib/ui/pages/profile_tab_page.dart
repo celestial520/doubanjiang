@@ -7,6 +7,7 @@ import '../../core/theme.dart';
 import '../../core/ui_motion.dart';
 import '../../models/douban_models.dart';
 import '../../providers/app_providers.dart';
+import '../../services/page_cache_service.dart';
 import '../../widgets/douban_widgets.dart';
 import '../../widgets/in_app_update_dialog.dart';
 import 'backup_restore_page.dart';
@@ -45,11 +46,19 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
     if (!force && _loadedKey == key) return;
     final switching = _loadedKey != key;
     _loadedKey = key;
+    final cache = ref.read(pageCacheProvider);
+    final cached = cache.getProfileInterests(key);
     setState(() {
-      _loadingInterests = true;
-      if (switching) {
-        _interests = const [];
-        _total = 0;
+      if (cached != null) {
+        _interests = cached.items;
+        _total = cached.total;
+        _loadingInterests = false;
+      } else {
+        _loadingInterests = true;
+        if (switching) {
+          _interests = const [];
+          _total = 0;
+        }
       }
     });
     try {
@@ -60,6 +69,14 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
             count: 24,
           );
       if (!mounted || _loadedKey != key) return;
+      cache.putProfileInterests(
+        key,
+        ProfileInterestsCacheEntry(
+          items: list,
+          total: total,
+          savedAt: DateTime.now(),
+        ),
+      );
       setState(() {
         _interests = list;
         _total = total;
@@ -67,7 +84,7 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
       });
     } catch (_) {
       if (!mounted || _loadedKey != key) return;
-      _loadedKey = null;
+      if (cached == null) _loadedKey = null;
       setState(() => _loadingInterests = false);
     }
   }

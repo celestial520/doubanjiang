@@ -165,6 +165,30 @@ class SubjectDetailCacheEntry {
   final List<SubjectItem> recommendations;
 }
 
+class CollectionCacheEntry {
+  const CollectionCacheEntry({
+    required this.items,
+    required this.total,
+    required this.savedAt,
+  });
+
+  final List<SubjectItem> items;
+  final int total;
+  final DateTime savedAt;
+}
+
+class ProfileInterestsCacheEntry {
+  const ProfileInterestsCacheEntry({
+    required this.items,
+    required this.total,
+    required this.savedAt,
+  });
+
+  final List<UserInterest> items;
+  final int total;
+  final DateTime savedAt;
+}
+
 /// Stale-while-revalidate disk + memory cache for fast cold start & page opens.
 class PageCacheService {
   PageCacheService([this._prefs]);
@@ -172,11 +196,17 @@ class PageCacheService {
   static const _kMovieHome = 'douban_cache_movie_home_v1';
   static const _kTvHomePrefix = 'douban_cache_tv_home_v1_';
   static const _kRankHome = 'douban_cache_rank_home_v1';
-  static const int _maxSubjectCacheEntries = 30;
-  static const Duration _subjectCacheTtl = Duration(minutes: 5);
+  static const int _maxSubjectCacheEntries = 50;
+  static const Duration _subjectCacheTtl = Duration(minutes: 15);
+  static const int _maxCollectionCacheEntries = 24;
+  static const Duration _collectionCacheTtl = Duration(minutes: 10);
+  static const int _maxProfileInterestsEntries = 12;
+  static const Duration _profileInterestsCacheTtl = Duration(minutes: 10);
 
   SharedPreferences? _prefs;
   final Map<String, SubjectDetailCacheEntry> _subjectMemoryCache = {};
+  final Map<String, CollectionCacheEntry> _collectionMemoryCache = {};
+  final Map<String, ProfileInterestsCacheEntry> _profileInterestsCache = {};
 
   Future<SharedPreferences> _getPrefs() async {
     return _prefs ??= await SharedPreferences.getInstance();
@@ -258,6 +288,52 @@ class PageCacheService {
 
   void clearSubjectMemoryCache() {
     _subjectMemoryCache.clear();
+  }
+
+  CollectionCacheEntry? getCollection(String collectionId) {
+    final entry = _collectionMemoryCache[collectionId];
+    if (entry == null) return null;
+    if (DateTime.now().difference(entry.savedAt) > _collectionCacheTtl) {
+      _collectionMemoryCache.remove(collectionId);
+      return null;
+    }
+    return entry;
+  }
+
+  void putCollection(String collectionId, CollectionCacheEntry entry) {
+    if (collectionId.isEmpty || entry.items.isEmpty) return;
+    _collectionMemoryCache.remove(collectionId);
+    _collectionMemoryCache[collectionId] = entry;
+    while (_collectionMemoryCache.length > _maxCollectionCacheEntries) {
+      _collectionMemoryCache.remove(_collectionMemoryCache.keys.first);
+    }
+  }
+
+  void invalidateCollection(String collectionId) {
+    _collectionMemoryCache.remove(collectionId);
+  }
+
+  ProfileInterestsCacheEntry? getProfileInterests(String key) {
+    final entry = _profileInterestsCache[key];
+    if (entry == null) return null;
+    if (DateTime.now().difference(entry.savedAt) > _profileInterestsCacheTtl) {
+      _profileInterestsCache.remove(key);
+      return null;
+    }
+    return entry;
+  }
+
+  void putProfileInterests(String key, ProfileInterestsCacheEntry entry) {
+    if (key.isEmpty) return;
+    _profileInterestsCache.remove(key);
+    _profileInterestsCache[key] = entry;
+    while (_profileInterestsCache.length > _maxProfileInterestsEntries) {
+      _profileInterestsCache.remove(_profileInterestsCache.keys.first);
+    }
+  }
+
+  void clearProfileInterests() {
+    _profileInterestsCache.clear();
   }
 
   static MovieHomeSnapshot? _parseMovieHome(String? raw) {

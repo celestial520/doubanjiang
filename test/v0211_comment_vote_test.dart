@@ -112,6 +112,7 @@ class _VoteFakeApi extends DoubanApi {
     required String commentId,
     required int currentVoteCount,
     bool currentlyVoted = false,
+    String subjectType = 'movie',
   }) async {
     votedIds.add('$subjectId:$commentId');
     return (

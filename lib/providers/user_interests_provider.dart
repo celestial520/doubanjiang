@@ -18,16 +18,19 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
     DoubanUser? initialUser,
     this.pageDelay = const Duration(milliseconds: 120),
     this.maxItemsPerBucket = 2500,
+    this.startupSyncDelay = Duration.zero,
+    this.syncCooldown = Duration.zero,
   })  : _prefs = prefs,
         _currentUid = initialUser?.uid ?? '',
         super(_loadSync(prefs, initialUser?.uid ?? '')) {
     if (_currentUid.isNotEmpty) {
-      unawaited(syncFromServer(_currentUid));
+      _scheduleStartupSync(_currentUid);
     }
   }
 
   static const _kCachePrefix = 'douban_user_interests_v1_';
   static const _kMetaPrefix = 'douban_user_interests_meta_v1_';
+  static const _kLastSyncPrefix = 'douban_user_interests_last_sync_v1_';
   static const int _pageSize = 50;
 
   static const List<(String, String)> _syncBuckets = [
@@ -42,11 +45,33 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
   final DoubanApi _api;
   final Duration pageDelay;
   final int maxItemsPerBucket;
+  final Duration startupSyncDelay;
+  final Duration syncCooldown;
 
   SharedPreferences? _prefs;
   String _currentUid;
   bool _syncing = false;
   int _syncEpoch = 0;
+  Timer? _startupSyncTimer;
+
+  void _scheduleStartupSync(String uid) {
+    _startupSyncTimer?.cancel();
+    if (startupSyncDelay <= Duration.zero) {
+      unawaited(syncFromServer(uid));
+      return;
+    }
+    _startupSyncTimer = Timer(startupSyncDelay, () {
+      if (_currentUid == uid && mounted) {
+        unawaited(syncFromServer(uid));
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _startupSyncTimer?.cancel();
+    super.dispose();
+  }
   final Set<String> _localMutations = {};
   final Set<String> _removedIds = {};
   bool _signedOut = false;
@@ -128,6 +153,7 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
   Future<void> onAuthChanged(DoubanUser? user) async {
     final nextUid = user?.uid ?? '';
     if (nextUid == _currentUid) return;
+    _startupSyncTimer?.cancel();
     _syncEpoch++;
     _syncing = false;
     _currentUid = nextUid;
@@ -159,6 +185,18 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
   Future<void> syncFromServer(String uid, {bool forceFull = false}) async {
     if (uid.isEmpty || uid != _currentUid) return;
     if (_syncing && !forceFull) return;
+    if (!forceFull && state.isNotEmpty && syncCooldown > Duration.zero) {
+      try {
+        final prefs = await _getPrefs();
+        final lastMs = prefs.getInt('$_kLastSyncPrefix$uid') ?? 0;
+        if (lastMs > 0) {
+          final elapsed = DateTime.now().millisecondsSinceEpoch - lastMs;
+          if (elapsed >= 0 && elapsed < syncCooldown.inMilliseconds) {
+            return;
+          }
+        }
+      } catch (_) {}
+    }
     final epoch = ++_syncEpoch;
     _syncing = true;
     _localMutations.clear();
@@ -236,7 +274,7 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
             start += items.length;
             pagesSinceFlush++;
 
-            if (pagesSinceFlush >= 2) {
+            if (pagesSinceFlush >= 4) {
               pagesSinceFlush = 0;
               _commitMerged(merged);
               await _persist();
@@ -256,6 +294,13 @@ class UserInterestsNotifier extends StateNotifier<Map<String, UserInterest>> {
         }
       }
 
+      try {
+        final prefs = await _getPrefs();
+        await prefs.setInt(
+          '$_kLastSyncPrefix$uid',
+          DateTime.now().millisecondsSinceEpoch,
+        );
+      } catch (_) {}
       AppLogger.instance.info(
         'Interests',
         '已同步个人全部标记缓存: ${merged.length} 部影视',
@@ -442,6 +487,8 @@ final userInterestsProvider =
       api,
       prefs: prefs,
       initialUser: initialUser,
+      startupSyncDelay: const Duration(milliseconds: 1800),
+      syncCooldown: const Duration(minutes: 5),
     );
     ref.listen<DoubanUser?>(authProvider, (_, next) {
       unawaited(notifier.onAuthChanged(next));

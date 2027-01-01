@@ -1,25 +1,47 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 
 import '../core/app_logger.dart';
 import '../models/douban_models.dart';
 import 'app_settings.dart';
 import 'auth_storage.dart';
 
+class _TimedCacheEntry<T> {
+  const _TimedCacheEntry(this.value, this.savedAt);
+  final T value;
+  final DateTime savedAt;
+}
+
 class DoubanApi {
   DoubanApi({Dio? dio})
-      : _dio = dio ??
-            Dio(
-              BaseOptions(
-                baseUrl: kOfficialDoubanApiBase,
-                connectTimeout: const Duration(seconds: 12),
-                receiveTimeout: const Duration(seconds: 15),
-                headers: const {
-                  'User-Agent': mobileUserAgent,
-                  'Referer': 'https://m.douban.com/movie/',
-                  'Accept': 'application/json, text/plain, */*',
-                },
-              ),
-            );
+      : _dio = dio ?? _createDefaultDio();
+
+  static Dio _createDefaultDio() {
+    final d = Dio(
+      BaseOptions(
+        baseUrl: kOfficialDoubanApiBase,
+        connectTimeout: const Duration(seconds: 8),
+        receiveTimeout: const Duration(seconds: 12),
+        headers: const {
+          'User-Agent': mobileUserAgent,
+          'Referer': 'https://m.douban.com/movie/',
+          'Accept': 'application/json, text/plain, */*',
+        },
+      ),
+    );
+    d.httpClientAdapter = IOHttpClientAdapter(
+      createHttpClient: () {
+        final client = HttpClient();
+        client.maxConnectionsPerHost = 12;
+        client.idleTimeout = const Duration(seconds: 30);
+        client.autoUncompress = true;
+        return client;
+      },
+    );
+    return d;
+  }
 
   static const String mobileUserAgent =
       'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
@@ -77,17 +99,31 @@ class DoubanApi {
     return '';
   }
 
+  static const Duration _modulesCacheTtl = Duration(minutes: 3);
+  static const Duration _collectionCacheTtl = Duration(seconds: 90);
+
   final Dio _dio;
   String _cookies = '';
   String _ck = '';
 
+  final Map<String, _TimedCacheEntry<ModulesBundle>> _modulesCache = {};
+  final Map<String, Future<ModulesBundle>> _inflightModules = {};
+  final Map<String, _TimedCacheEntry<CollectionPageResult>> _collectionCache = {};
+  final Map<String, Future<CollectionPageResult>> _inflightCollections = {};
+
   String get currentBaseUrl => _dio.options.baseUrl;
+
+  void invalidateMemoryCache() {
+    _modulesCache.clear();
+    _collectionCache.clear();
+  }
 
   void setBaseUrl(String rawBaseUrl) {
     final normalized = AppSettings.normalizeBaseUrl(rawBaseUrl);
     final target = normalized.isNotEmpty ? normalized : kOfficialDoubanApiBase;
     if (_dio.options.baseUrl != target) {
       _dio.options.baseUrl = target;
+      invalidateMemoryCache();
       AppLogger.instance.info('Route', '切换豆瓣接口线路: $target');
     }
   }
@@ -117,11 +153,18 @@ class DoubanApi {
   }
 
   void setAuth({required String cookies, String ck = ''}) {
-    _cookies = cookies.trim();
+    final nextCookies = cookies.trim();
+    if (nextCookies != _cookies) {
+      invalidateMemoryCache();
+    }
+    _cookies = nextCookies;
     _ck = ck.trim().isNotEmpty ? ck.trim() : AuthStorage.extractCkFromCookies(_cookies);
   }
 
   void clearAuth() {
+    if (_cookies.isNotEmpty) {
+      invalidateMemoryCache();
+    }
     _cookies = '';
     _ck = '';
   }
@@ -137,64 +180,132 @@ class DoubanApi {
     return Options(headers: headers);
   }
 
-  Future<ModulesBundle> fetchMovieModules() => _fetchModules('movie');
-  Future<ModulesBundle> fetchTvModules() => _fetchModules('tv');
+  Future<ModulesBundle> fetchMovieModules({bool forceRefresh = false}) =>
+      _fetchModules('movie', forceRefresh: forceRefresh);
+  Future<ModulesBundle> fetchTvModules({bool forceRefresh = false}) =>
+      _fetchModules('tv', forceRefresh: forceRefresh);
 
-  Future<ModulesBundle> _fetchModules(String category) async {
-    final res = await _dio.get<Map<String, dynamic>>(
-      '/$category/modules',
-      options: _options(),
-    );
-    final modules = (res.data?['modules'] as List?) ?? const [];
-    final ranks = <RankBoard>[];
-    final charts = <RankBoard>[];
+  Future<ModulesBundle> _fetchModules(
+    String category, {
+    bool forceRefresh = false,
+  }) async {
+    final cacheKey = '${_dio.options.baseUrl}|$category';
+    if (!forceRefresh) {
+      final cached = _modulesCache[cacheKey];
+      if (cached != null &&
+          DateTime.now().difference(cached.savedAt) <= _modulesCacheTtl) {
+        return cached.value;
+      }
+      final inflight = _inflightModules[cacheKey];
+      if (inflight != null) return inflight;
+    }
 
-    for (final m in modules.whereType<Map<String, dynamic>>()) {
-      final key = m['key']?.toString() ?? '';
-      final data = m['data'];
-      if (data is! Map<String, dynamic>) continue;
-      if (key == 'selected_collections') {
-        final cols = (data['selected_collections'] as List?) ?? const [];
-        for (final c in cols.whereType<Map<String, dynamic>>()) {
-          final board = RankBoard.fromSelectedCollection(c);
-          if (board.id.isNotEmpty && board.title.isNotEmpty) {
-            ranks.add(board);
+    Future<ModulesBundle> run() async {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/$category/modules',
+        options: _options(),
+      );
+      final modules = (res.data?['modules'] as List?) ?? const [];
+      final ranks = <RankBoard>[];
+      final charts = <RankBoard>[];
+
+      for (final m in modules.whereType<Map<String, dynamic>>()) {
+        final key = m['key']?.toString() ?? '';
+        final data = m['data'];
+        if (data is! Map<String, dynamic>) continue;
+        if (key == 'selected_collections') {
+          final cols = (data['selected_collections'] as List?) ?? const [];
+          for (final c in cols.whereType<Map<String, dynamic>>()) {
+            final board = RankBoard.fromSelectedCollection(c);
+            if (board.id.isNotEmpty && board.title.isNotEmpty) {
+              ranks.add(board);
+            }
           }
-        }
-      } else if (key == 'selected_chart_collections') {
-        final cols = (data['selected_collections'] as List?) ?? const [];
-        for (final c in cols.whereType<Map<String, dynamic>>()) {
-          final board = RankBoard.fromChartCollection(c);
-          if (board.id.isNotEmpty && board.title.isNotEmpty) {
-            charts.add(board);
+        } else if (key == 'selected_chart_collections') {
+          final cols = (data['selected_collections'] as List?) ?? const [];
+          for (final c in cols.whereType<Map<String, dynamic>>()) {
+            final board = RankBoard.fromChartCollection(c);
+            if (board.id.isNotEmpty && board.title.isNotEmpty) {
+              charts.add(board);
+            }
           }
         }
       }
+      final bundle = ModulesBundle(rankBoards: ranks, chartBoards: charts);
+      if (ranks.isNotEmpty || charts.isNotEmpty) {
+        _modulesCache[cacheKey] = _TimedCacheEntry(bundle, DateTime.now());
+      }
+      return bundle;
     }
-    return ModulesBundle(rankBoards: ranks, chartBoards: charts);
+
+    final future = run();
+    _inflightModules[cacheKey] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inflightModules[cacheKey], future)) {
+        _inflightModules.remove(cacheKey);
+      }
+    }
   }
 
   Future<CollectionPageResult> fetchCollection(
     String collectionId, {
     int start = 0,
     int count = 18,
+    bool forceRefresh = false,
   }) async {
-    final res = await _dio.get<Map<String, dynamic>>(
-      '/subject_collection/$collectionId/items',
-      queryParameters: {'start': start, 'count': count},
-      options: _options(referer: 'https://m.douban.com/subject_collection/$collectionId/'),
-    );
-    final data = res.data ?? const <String, dynamic>{};
-    final rawItems = (data['subject_collection_items'] as List?) ?? const [];
-    final items = rawItems
-        .whereType<Map<String, dynamic>>()
-        .map(SubjectItem.fromJson)
-        .where((s) => s.id.isNotEmpty)
-        .toList();
-    return CollectionPageResult(
-      items: items,
-      total: (data['total'] as num?)?.toInt() ?? items.length,
-    );
+    final cacheKey = '${_dio.options.baseUrl}|$collectionId|$start|$count';
+    final cacheable = start == 0;
+    if (cacheable && !forceRefresh) {
+      final cached = _collectionCache[cacheKey];
+      if (cached != null &&
+          DateTime.now().difference(cached.savedAt) <= _collectionCacheTtl) {
+        return cached.value;
+      }
+      final inflight = _inflightCollections[cacheKey];
+      if (inflight != null) return inflight;
+    }
+
+    Future<CollectionPageResult> run() async {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/subject_collection/$collectionId/items',
+        queryParameters: {'start': start, 'count': count},
+        options: _options(
+          referer: 'https://m.douban.com/subject_collection/$collectionId/',
+        ),
+      );
+      final data = res.data ?? const <String, dynamic>{};
+      final rawItems = (data['subject_collection_items'] as List?) ?? const [];
+      final items = rawItems
+          .whereType<Map<String, dynamic>>()
+          .map(SubjectItem.fromJson)
+          .where((s) => s.id.isNotEmpty)
+          .toList();
+      final result = CollectionPageResult(
+        items: items,
+        total: (data['total'] as num?)?.toInt() ?? items.length,
+      );
+      if (cacheable && items.isNotEmpty) {
+        _collectionCache[cacheKey] = _TimedCacheEntry(result, DateTime.now());
+        if (_collectionCache.length > 32) {
+          _collectionCache.remove(_collectionCache.keys.first);
+        }
+      }
+      return result;
+    }
+
+    final future = run();
+    if (cacheable) {
+      _inflightCollections[cacheKey] = future;
+    }
+    try {
+      return await future;
+    } finally {
+      if (cacheable && identical(_inflightCollections[cacheKey], future)) {
+        _inflightCollections.remove(cacheKey);
+      }
+    }
   }
 
   Future<RankBoard?> fetchCollectionMeta(String collectionId) async {
@@ -567,6 +678,7 @@ class DoubanApi {
     required String commentId,
     required int currentVoteCount,
     bool currentlyVoted = false,
+    String subjectType = 'movie',
   }) async {
     if (_cookies.isEmpty) {
       throw StateError('请先登录豆瓣账号');
@@ -575,6 +687,15 @@ class DoubanApi {
       throw StateError('无效的评论 ID');
     }
     final ckVal = _ck.isNotEmpty ? _ck : AuthStorage.extractCkFromCookies(_cookies);
+    if (currentlyVoted) {
+      return _unvoteShortComment(
+        subjectId: subjectId,
+        commentId: commentId,
+        currentVoteCount: currentVoteCount,
+        ckVal: ckVal,
+        subjectType: subjectType,
+      );
+    }
     final res = await _dio.post<dynamic>(
       'https://movie.douban.com/j/comment/vote',
       data: {'id': commentId, 'ck': ckVal},
@@ -616,25 +737,108 @@ class DoubanApi {
         final bool? explicitVoted = data['is_voted'] is bool
             ? data['is_voted'] as bool
             : (data['voted'] is bool ? data['voted'] as bool : null);
-        final nextVoted = explicitVoted ??
-            (parsedCount != null
-                ? (parsedCount > currentVoteCount
-                    ? true
-                    : (parsedCount < currentVoteCount ? false : !currentlyVoted))
-                : !currentlyVoted);
-        final nextCount = parsedCount ??
-            (nextVoted
-                ? currentVoteCount + 1
-                : (currentVoteCount > 0 ? currentVoteCount - 1 : 0));
+        final nextVoted = explicitVoted ?? true;
+        final nextCount = parsedCount ?? (currentVoteCount + 1);
         return (voteCount: nextCount, isVoted: nextVoted);
       }
-      final fallbackVoted = !currentlyVoted;
-      final fallbackCount = fallbackVoted
-          ? currentVoteCount + 1
-          : (currentVoteCount > 0 ? currentVoteCount - 1 : 0);
-      return (voteCount: fallbackCount, isVoted: fallbackVoted);
+      return (voteCount: currentVoteCount + 1, isVoted: true);
     }
     throw StateError('点赞失败（HTTP $code），请重新登录后重试');
+  }
+
+  Future<({int voteCount, bool isVoted})> _unvoteShortComment({
+    required String subjectId,
+    required String commentId,
+    required int currentVoteCount,
+    required String ckVal,
+    required String subjectType,
+  }) async {
+    final t = subjectType == 'tv' ? 'tv' : 'movie';
+    final candidates = <(String url, String origin, String referer, Map<String, dynamic> body)>[
+      (
+        '/$t/$subjectId/interest/$commentId/unvote',
+        'https://m.douban.com',
+        'https://m.douban.com/movie/subject/$subjectId/comments',
+        {'ck': ckVal},
+      ),
+      (
+        '/interest/$commentId/unvote',
+        'https://m.douban.com',
+        'https://m.douban.com/movie/subject/$subjectId/comments',
+        {'ck': ckVal},
+      ),
+      (
+        'https://movie.douban.com/j/comment/unvote',
+        'https://movie.douban.com',
+        'https://movie.douban.com/subject/$subjectId/comments',
+        {'id': commentId, 'ck': ckVal},
+      ),
+    ];
+
+    for (final (url, origin, referer, body) in candidates) {
+      try {
+        final res = await _dio.post<dynamic>(
+          url,
+          data: body,
+          options: Options(
+            contentType: Headers.formUrlEncodedContentType,
+            followRedirects: false,
+            headers: {
+              'User-Agent': mobileUserAgent,
+              'Cookie': _cookies,
+              'Origin': origin,
+              'Referer': referer,
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+            validateStatus: (s) => s != null && s < 500,
+          ),
+        );
+        final code = res.statusCode ?? 0;
+        if (code == 301 || code == 302 || code == 303) {
+          final location = (res.headers.value('location') ?? '').toLowerCase();
+          if (location.contains('accounts.douban.com') || location.contains('/login')) {
+            throw StateError('登录状态已失效，请重新登录后重试');
+          }
+          if (location.contains('sec.douban.com')) {
+            throw StateError('触发豆瓣安全验证，请稍后重试');
+          }
+          continue;
+        }
+        if (code == 200) {
+          final data = res.data;
+          if (data is Map) {
+            final r = data['r'];
+            if (r != null && r != 0 && r != false) {
+              continue;
+            }
+            if (data['code'] is num && (data['code'] as num) != 0) {
+              continue;
+            }
+            final rawCount = data['count'] ?? data['value'] ?? data['vote_count'];
+            final parsedCount = rawCount is num
+                ? rawCount.toInt()
+                : int.tryParse(rawCount?.toString() ?? '');
+            final bool? explicitVoted = data['is_voted'] is bool
+                ? data['is_voted'] as bool
+                : (data['voted'] is bool ? data['voted'] as bool : null);
+            if (explicitVoted == true) {
+              continue;
+            }
+            if (parsedCount != null && parsedCount >= currentVoteCount && explicitVoted == null) {
+              continue;
+            }
+            final nextCount = parsedCount ??
+                (currentVoteCount > 0 ? currentVoteCount - 1 : 0);
+            return (voteCount: nextCount, isVoted: false);
+          }
+        }
+      } on StateError {
+        rethrow;
+      } catch (_) {
+        // Try next candidate endpoint.
+      }
+    }
+    throw StateError('豆瓣网页接口暂不支持取消短评点赞');
   }
 
   Future<CelebrityDetail> fetchCelebrityDetail(String id) async {

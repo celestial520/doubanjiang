@@ -52,6 +52,9 @@ class DoubanImage extends StatelessWidget {
     final int? memW = (width != null && width!.isFinite && width! > 0)
         ? (width! * dpr).round().clamp(64, 1080)
         : null;
+    final int? memH = (memW == null && height != null && height!.isFinite && height! > 0)
+        ? (height! * dpr).round().clamp(64, 1080)
+        : null;
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),
@@ -61,8 +64,11 @@ class DoubanImage extends StatelessWidget {
         width: width,
         height: height,
         memCacheWidth: memW,
+        memCacheHeight: memH,
+        maxWidthDiskCache: memW != null ? (memW * 1.25).round().clamp(160, 1080) : null,
         fit: fit,
-        fadeInDuration: const Duration(milliseconds: 160),
+        fadeInDuration: const Duration(milliseconds: 80),
+        fadeOutDuration: Duration.zero,
         placeholder: (_, __) => placeholder,
         errorWidget: (_, __, ___) => placeholder,
       ),
