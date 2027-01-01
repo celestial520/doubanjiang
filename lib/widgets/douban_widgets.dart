@@ -16,6 +16,7 @@ class DoubanImage extends StatelessWidget {
     required this.url,
     this.width,
     this.height,
+    this.decodeWidth,
     this.borderRadius = 8,
     this.fit = BoxFit.cover,
   });
@@ -23,6 +24,9 @@ class DoubanImage extends StatelessWidget {
   final String url;
   final double? width;
   final double? height;
+  /// Logical width hint used for memory/disk resize when [width] is unconstrained
+  /// (e.g. inside Expanded/Stack), preventing full-resolution bitmap decodes.
+  final double? decodeWidth;
   final double borderRadius;
   final BoxFit fit;
 
@@ -49,8 +53,13 @@ class DoubanImage extends StatelessWidget {
     }
 
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
-    final int? memW = (width != null && width!.isFinite && width! > 0)
-        ? (width! * dpr).round().clamp(64, 1080)
+    final effectiveLogicalW = (width != null && width!.isFinite && width! > 0)
+        ? width
+        : ((decodeWidth != null && decodeWidth!.isFinite && decodeWidth! > 0)
+            ? decodeWidth
+            : null);
+    final int? memW = effectiveLogicalW != null
+        ? (effectiveLogicalW * dpr).round().clamp(64, 1080)
         : null;
     final int? memH = (memW == null && height != null && height!.isFinite && height! > 0)
         ? (height! * dpr).round().clamp(64, 1080)
@@ -359,7 +368,11 @@ class PosterGridCard extends ConsumerWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  DoubanImage(url: item.coverUrl, borderRadius: 8),
+                  DoubanImage(
+                    url: item.thumbCoverUrl,
+                    decodeWidth: 140,
+                    borderRadius: 8,
+                  ),
                   if (rank != null)
                     Positioned(
                       left: 5,

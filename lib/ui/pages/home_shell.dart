@@ -1,11 +1,14 @@
 import 'dart:async';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../core/theme.dart';
 import '../../providers/app_providers.dart';
+import '../../services/douban_api.dart';
+import '../../services/page_cache_service.dart';
 import '../../widgets/in_app_update_dialog.dart';
 import 'movie_tab_page.dart';
 import 'profile_tab_page.dart';
@@ -74,7 +77,60 @@ class _HomeShellState extends ConsumerState<HomeShell>
       // Quietly prime TV & Rank API memory caches so switching tabs feels instant.
       unawaited(api.fetchTvModules().then((_) {}).catchError((_) {}));
       unawaited(api.fetchCollection('tv_hot', count: 6).then((_) {}).catchError((_) {}));
+
+      // Also warm up Profile tab's default "movie:done" list & first 6 posters
+      // so tapping "我的" renders posters immediately without waiting.
+      final user = ref.read(authProvider);
+      if (user != null) {
+        final cache = ref.read(pageCacheProvider);
+        final key = '${user.uid}_movie_done';
+        final existing = cache.getProfileInterests(key);
+        if (existing != null && existing.items.isNotEmpty) {
+          _precacheProfilePosters(existing.items);
+        }
+        unawaited(
+          api
+              .fetchUserInterests(
+                user.uid,
+                type: 'movie',
+                status: 'done',
+                count: 24,
+              )
+              .then((res) {
+            final (items, total) = res;
+            if (items.isNotEmpty) {
+              unawaited(
+                cache.saveProfileInterests(
+                  key,
+                  ProfileInterestsCacheEntry(
+                    items: items,
+                    total: total,
+                    savedAt: DateTime.now(),
+                  ),
+                ),
+              );
+              _precacheProfilePosters(items);
+            }
+          }).catchError((_) {}),
+        );
+      }
     });
+  }
+
+  void _precacheProfilePosters(List<dynamic> items) {
+    if (!mounted) return;
+    var count = 0;
+    for (final it in items) {
+      final url = (it.subject?.thumbCoverUrl as String?) ?? '';
+      if (url.isEmpty) continue;
+      unawaited(
+        precacheImage(
+          CachedNetworkImageProvider(url, headers: DoubanApi.imageHeaders),
+          context,
+        ).catchError((_) {}),
+      );
+      if (++count >= 6) break;
+    }
   }
 
   void _selectTab(int index) {

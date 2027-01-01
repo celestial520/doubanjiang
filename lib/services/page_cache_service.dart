@@ -187,6 +187,31 @@ class ProfileInterestsCacheEntry {
   final List<UserInterest> items;
   final int total;
   final DateTime savedAt;
+
+  Map<String, dynamic> toJson() => {
+        'items': items.map((e) => e.toCacheJsonWithSubject()).toList(),
+        'total': total,
+        'savedAt': savedAt.millisecondsSinceEpoch,
+      };
+
+  factory ProfileInterestsCacheEntry.fromJson(Map<String, dynamic> json) {
+    final raw = json['items'];
+    final list = raw is List
+        ? raw
+            .whereType<Map>()
+            .map((e) => UserInterest.fromJson(Map<String, dynamic>.from(e)))
+            .where((i) => i.subject != null && i.subject!.id.isNotEmpty)
+            .toList()
+        : const <UserInterest>[];
+    final ms = (json['savedAt'] as num?)?.toInt();
+    return ProfileInterestsCacheEntry(
+      items: list,
+      total: (json['total'] as num?)?.toInt() ?? list.length,
+      savedAt: ms != null
+          ? DateTime.fromMillisecondsSinceEpoch(ms)
+          : DateTime.now(),
+    );
+  }
 }
 
 /// Stale-while-revalidate disk + memory cache for fast cold start & page opens.
@@ -196,6 +221,7 @@ class PageCacheService {
   static const _kMovieHome = 'douban_cache_movie_home_v1';
   static const _kTvHomePrefix = 'douban_cache_tv_home_v1_';
   static const _kRankHome = 'douban_cache_rank_home_v1';
+  static const _kProfileInterestsPrefix = 'douban_cache_profile_interests_v1_';
   static const int _maxSubjectCacheEntries = 50;
   static const Duration _subjectCacheTtl = Duration(minutes: 15);
   static const int _maxCollectionCacheEntries = 24;
@@ -315,12 +341,30 @@ class PageCacheService {
 
   ProfileInterestsCacheEntry? getProfileInterests(String key) {
     final entry = _profileInterestsCache[key];
-    if (entry == null) return null;
-    if (DateTime.now().difference(entry.savedAt) > _profileInterestsCacheTtl) {
+    if (entry != null) {
+      if (DateTime.now().difference(entry.savedAt) <= _profileInterestsCacheTtl) {
+        return entry;
+      }
       _profileInterestsCache.remove(key);
-      return null;
     }
-    return entry;
+    return loadProfileInterestsSync(key);
+  }
+
+  ProfileInterestsCacheEntry? loadProfileInterestsSync(String key) {
+    if (key.isEmpty) return null;
+    final raw = _prefs?.getString('$_kProfileInterestsPrefix$key');
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final map = jsonDecode(raw);
+      if (map is Map<String, dynamic>) {
+        final entry = ProfileInterestsCacheEntry.fromJson(map);
+        if (entry.items.isNotEmpty) {
+          _profileInterestsCache[key] = entry;
+          return entry;
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   void putProfileInterests(String key, ProfileInterestsCacheEntry entry) {
@@ -330,6 +374,21 @@ class PageCacheService {
     while (_profileInterestsCache.length > _maxProfileInterestsEntries) {
       _profileInterestsCache.remove(_profileInterestsCache.keys.first);
     }
+  }
+
+  Future<void> saveProfileInterests(
+    String key,
+    ProfileInterestsCacheEntry entry,
+  ) async {
+    putProfileInterests(key, entry);
+    if (key.isEmpty || entry.items.isEmpty) return;
+    try {
+      final prefs = await _getPrefs();
+      await prefs.setString(
+        '$_kProfileInterestsPrefix$key',
+        jsonEncode(entry.toJson()),
+      );
+    } catch (_) {}
   }
 
   void clearProfileInterests() {

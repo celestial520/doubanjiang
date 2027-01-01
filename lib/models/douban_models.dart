@@ -37,6 +37,11 @@ class UserInterest {
         'create_time': createTime,
       };
 
+  Map<String, dynamic> toCacheJsonWithSubject() => {
+        ...toJson(),
+        if (subject != null) 'subject': subject!.toJson(),
+      };
+
   factory UserInterest.fromJson(Map<String, dynamic> json) {
     final ratingMap = json['rating'];
     int ratingVal = 0;
@@ -146,6 +151,20 @@ class SubjectItem {
 
   bool get effectiveIsTv => isTv || type == 'tv';
   String get effectiveType => effectiveIsTv ? 'tv' : 'movie';
+
+  /// Compact poster URL for small cards/grids: downgrades full-res Douban
+  /// `l_ratio_poster` / `m_ratio_poster` CDN paths to `s_ratio_poster` (~75%
+  /// smaller transfer & faster decode) while leaving other URLs untouched.
+  String get thumbCoverUrl => toCompactDoubanPosterUrl(coverUrl);
+
+  static String toCompactDoubanPosterUrl(String rawUrl) {
+    final u = rawUrl.trim();
+    if (u.isEmpty || !u.contains('doubanio.com/view/photo/')) return u;
+    return u
+        .replaceFirst('/view/photo/l_ratio_poster/', '/view/photo/s_ratio_poster/')
+        .replaceFirst('/view/photo/m_ratio_poster/', '/view/photo/s_ratio_poster/')
+        .replaceFirst('/view/photo/l/', '/view/photo/s_ratio_poster/');
+  }
 
   String get metaSummary {
     if (countries.isNotEmpty || genres.isNotEmpty || year.isNotEmpty) {

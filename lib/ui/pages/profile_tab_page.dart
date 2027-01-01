@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -7,6 +10,7 @@ import '../../core/theme.dart';
 import '../../core/ui_motion.dart';
 import '../../models/douban_models.dart';
 import '../../providers/app_providers.dart';
+import '../../services/douban_api.dart';
 import '../../services/page_cache_service.dart';
 import '../../widgets/douban_widgets.dart';
 import '../../widgets/in_app_update_dialog.dart';
@@ -36,9 +40,34 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
   @override
   void initState() {
     super.initState();
+    final user = ref.read(authProvider);
+    if (user != null) {
+      final key = '${user.uid}_${_type}_$_status';
+      final cached = ref.read(pageCacheProvider).getProfileInterests(key);
+      if (cached != null && cached.items.isNotEmpty) {
+        _interests = cached.items;
+        _total = cached.total;
+      }
+    }
     PackageInfo.fromPlatform().then((info) {
       if (mounted) setState(() => _version = info.version);
     }).catchError((_) {});
+  }
+
+  void _precachePosters(List<UserInterest> items) {
+    if (!mounted) return;
+    var count = 0;
+    for (final it in items) {
+      final url = it.subject?.thumbCoverUrl ?? '';
+      if (url.isEmpty) continue;
+      unawaited(
+        precacheImage(
+          CachedNetworkImageProvider(url, headers: DoubanApi.imageHeaders),
+          context,
+        ).catchError((_) {}),
+      );
+      if (++count >= 8) break;
+    }
   }
 
   Future<void> _ensureInterests(DoubanUser user, {bool force = false}) async {
@@ -69,12 +98,14 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
             count: 24,
           );
       if (!mounted || _loadedKey != key) return;
-      cache.putProfileInterests(
-        key,
-        ProfileInterestsCacheEntry(
-          items: list,
-          total: total,
-          savedAt: DateTime.now(),
+      unawaited(
+        cache.saveProfileInterests(
+          key,
+          ProfileInterestsCacheEntry(
+            items: list,
+            total: total,
+            savedAt: DateTime.now(),
+          ),
         ),
       );
       setState(() {
@@ -82,6 +113,7 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
         _total = total;
         _loadingInterests = false;
       });
+      _precachePosters(list);
     } catch (_) {
       if (!mounted || _loadedKey != key) return;
       if (cached == null) _loadedKey = null;
@@ -255,7 +287,9 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
                         TextButton(
                           onPressed: () async {
                             await ref.read(authProvider.notifier).signOut();
-                            ref.read(pageCacheProvider).clearSubjectMemoryCache();
+                            ref.read(pageCacheProvider)
+                              ..clearSubjectMemoryCache()
+                              ..clearProfileInterests();
                             if (!mounted) return;
                             setState(() {
                               _interests = const [];
@@ -349,6 +383,7 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
                 child: ListView.separated(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   scrollDirection: Axis.horizontal,
+                  cacheExtent: 600,
                   itemCount: _interests.length,
                   separatorBuilder: (_, __) => const SizedBox(width: 10),
                   itemBuilder: (_, idx) {
@@ -386,11 +421,10 @@ class _ProfileTabPageState extends ConsumerState<ProfileTabPage> {
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Container(
-              decoration: BoxDecoration(
-                color: isDark ? DoubanColors.darkCard : DoubanColors.lightCard,
-                borderRadius: BorderRadius.circular(14),
-              ),
+            child: Material(
+              color: isDark ? DoubanColors.darkCard : DoubanColors.lightCard,
+              borderRadius: BorderRadius.circular(14),
+              clipBehavior: Clip.antiAlias,
               child: Column(
                 children: [
                   ListTile(
